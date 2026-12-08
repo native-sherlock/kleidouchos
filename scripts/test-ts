@@ -1,5 +1,8 @@
 #!/bin/sh
-# TypeScript: lint and tests. Owned by the TypeScript work.
+# TypeScript: lint, then the tests on Bun and on Node. Owned by the TypeScript work.
 set -eu
 cd "$(dirname "$0")/../ts"
-bun install --frozen-lockfile && bun run lint && bun test
+bun install --frozen-lockfile
+bun run lint
+bun test
+node --test test/

@@ -8,10 +8,30 @@
     "node": ">=22"
   },
   "scripts": {
-    "lint": "biome check .",
-    "test": "bun test"
+    "lint": "biome check . && tsc --noEmit",
+    "test": "bun test && node --test test/",
+    "build": "tsc -p tsconfig.build.json"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10"
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  },
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./memory": {
+      "types": "./dist/memory.d.ts",
+      "default": "./dist/memory.js"
+    },
+    "./file": {
+      "types": "./dist/file.d.ts",
+      "default": "./dist/file.js"
+    }
   }
 }

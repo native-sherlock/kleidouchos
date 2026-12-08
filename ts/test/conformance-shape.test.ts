@@ -1,11 +1,12 @@
-import { expect, test } from "bun:test";
-import { readdirSync } from "node:fs";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
 
 const dir = new URL("../../conformance/", import.meta.url);
 const files = readdirSync(dir).filter((f) => f.endsWith(".json"));
-const cases = (
-  await Promise.all(files.map((f) => Bun.file(new URL(f, dir)).json()))
-).flatMap((f) => f.cases);
+const cases = files.flatMap(
+  (f) => JSON.parse(readFileSync(new URL(f, dir), "utf8")).cases,
+);
 
 const providers = ["vault", "openbao", "aws-secrets-manager", "file", "memory"];
 
@@ -31,20 +32,23 @@ const required = [
 ];
 
 test("each case has a name, providers and tags", () => {
-  expect(cases.length).toBeGreaterThan(0);
+  assert.ok(cases.length > 0);
   const names = new Set<string>();
   for (const c of cases) {
-    expect(typeof c.name).toBe("string");
-    expect(names.has(c.name)).toBe(false);
+    assert.equal(typeof c.name, "string");
+    assert.ok(!names.has(c.name));
     names.add(c.name);
-    expect(c.providers.length).toBeGreaterThan(0);
-    for (const p of c.providers) expect(providers).toContain(p);
-    expect(c.covers.length).toBeGreaterThan(0);
-    expect(Array.isArray(c.steps) || c.expectOpen !== undefined).toBe(true);
+    assert.ok(c.providers.length > 0);
+    for (const p of c.providers) assert.ok(providers.includes(p));
+    assert.ok(c.covers.length > 0);
+    assert.ok(Array.isArray(c.steps) || c.expectOpen !== undefined);
   }
 });
 
 test("every checkable rule of the specification has a case", () => {
   const covered = new Set(cases.flatMap((c) => c.covers));
-  expect(required.filter((t) => !covered.has(t))).toEqual([]);
+  assert.deepEqual(
+    required.filter((t) => !covered.has(t)),
+    [],
+  );
 });
