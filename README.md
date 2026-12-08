@@ -8,7 +8,7 @@
 <p align="center"><strong>One small interface for reading secrets, whichever store holds them.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/native-sherlock/kleidouchos/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/native-sherlock/kleidouchos/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/native-sherlock/kleidouchos/actions/workflows/release.yml"><img alt="Release" src="https://github.com/native-sherlock/kleidouchos/actions/workflows/release.yml/badge.svg"></a>
   <a href="https://www.npmjs.com/package/kleidouchos"><img alt="npm" src="https://img.shields.io/npm/v/kleidouchos.svg"></a>
   <a href="https://pkg.go.dev/github.com/native-sherlock/kleidouchos/go"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/native-sherlock/kleidouchos/go.svg"></a>
   <a href="https://crates.io/crates/kleidouchos"><img alt="crates.io" src="https://img.shields.io/crates/v/kleidouchos.svg"></a>
