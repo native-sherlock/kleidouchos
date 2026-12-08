@@ -19,7 +19,7 @@ An app reads its database login, `myapp/db`, from Vault, signing in with its Kub
 
 ```ts
 import { open } from "kleidouchos";
-import "kleidouchos/vault"; // registers the provider "vault"
+import "kleidouchos/vault"; // registers the provider "vault", also named "openbao"
 
 const store = open({
   provider: "vault",
@@ -31,7 +31,7 @@ const store = open({
 const { username, password } = (await store.get("myapp/db")).fields();
 ```
 
-Against OpenBao, only `address` changes. On AWS the same app changes only the configuration, to `{ provider: "aws-secrets-manager", region: "eu-west-1" }`, and `store.get("myapp/db")` reads the secret named `myapp/db` there. In development it can be `{ provider: "file", dir: "./secrets" }`, which reads `./secrets/myapp/db`.
+Against OpenBao, only `address` changes, and `provider` may say `openbao` instead. On AWS the same app changes only the configuration, to `{ provider: "aws-secrets-manager", region: "eu-west-1" }`, and `store.get("myapp/db")` reads the secret named `myapp/db` there. In development it can be `{ provider: "file", dir: "./secrets" }`, which reads `./secrets/myapp/db`.
 
 In Go:
 
@@ -83,7 +83,7 @@ The configuration is plain data, a JSON object, so it can come from environment 
 
 | `provider` | Settings | Signing in | Where `name` is read |
 |---|---|---|---|
-| `vault`: HashiCorp Vault, and OpenBao, which keeps Vault's API | `address`; `mount`, default `secret` | `auth.method` `kubernetes`, with `role`, `tokenFile` and `path` (default `kubernetes`); or `token`, with `tokenFile`. A token the store refuses as expired leads to one fresh sign-in; concurrent reads share one sign-in | `GET <address>/v1/<mount>/data/<name>`, the key-value store version 2 |
+| `vault`, also accepted as `openbao`: HashiCorp Vault, and OpenBao, which keeps Vault's API | `address`; `mount`, default `secret` | `auth.method` `kubernetes`, with `role`, `tokenFile` and `path` (default `kubernetes`); or `token`, with `tokenFile`. A token the store refuses as expired leads to one fresh sign-in; concurrent reads share one sign-in | `GET <address>/v1/<mount>/data/<name>`, the key-value store version 2 |
 | `aws-secrets-manager` | `region`, optional: by default the SDK's own (`AWS_REGION`). The SDK's own settings, such as `AWS_ENDPOINT_URL`, apply too | AWS's default credential chain: EKS Pod Identity, IRSA, environment, shared credentials file, instance role | `GetSecretValue` with `SecretId` `name`; `SecretString` or `SecretBinary` as `bytes()` |
 | `file` | `dir`; in code, an optional `fileFor(name)` | none | `<dir>/<fileFor(name)>`, by default `<dir>/<name>`. A name or a mapped path that leads outside `dir`, for example with `..`, is refused as `not_found`. Read afresh on every call, so a mounted Kubernetes Secret's updates are seen |
 | `memory` | in code, a map of names to values | none | The map. For tests |
