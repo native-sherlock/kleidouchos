@@ -1,11 +1,18 @@
 [package]
 name = "kleidouchos"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.100"
 description = "Read secrets through one small interface, from the store your configuration names."
 license = "MIT"
 repository = "https://github.com/native-sherlock/kleidouchos"
+readme = "README.md"
+keywords = ["secrets", "vault", "openbao", "aws", "secrets-manager"]
+categories = ["config", "authentication"]
+include = ["src", "README.md", "LICENSE"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [dependencies]
 aws-config = { version = "1.13.4", optional = true }

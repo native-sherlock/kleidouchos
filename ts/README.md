@@ -21,4 +21,4 @@ const { username, password } = (await store.get("myapp/db")).fields();
 
 Each provider has its own import path: `kleidouchos/vault`, `kleidouchos/aws-secrets-manager` (needs `@aws-sdk/client-secrets-manager`), `kleidouchos/file` and `kleidouchos/memory`. ESM only, on Node 22 and newer and on Bun 1.4 and newer.
 
-The specification, the Go module and the licence (MIT) are at <https://github.com/native-sherlock/kleidouchos>.
+The specification, the other languages and the licence (MIT) are at <https://github.com/native-sherlock/kleidouchos>.

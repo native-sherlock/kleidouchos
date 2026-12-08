@@ -10,4 +10,5 @@ cargo fmt --check
 cargo clippy --all-targets --all-features --locked -- -D warnings
 cargo clippy --locked --all-targets -- -D warnings
 cargo clippy --locked --all-targets --no-default-features --features aws-secrets-manager -- -D warnings
+cargo clippy --locked --all-targets --no-default-features --features vault -- -D warnings
 cargo test --all-features --locked
