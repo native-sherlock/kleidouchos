@@ -13,6 +13,7 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "devDependencies": {
+    "@aws-sdk/client-secrets-manager": "^3.1186.0",
     "@biomejs/biome": "2.6.10",
     "@types/node": "^26.6.11",
     "typescript": "^7.0.2"
@@ -36,6 +37,18 @@
     "./vault": {
       "types": "./dist/vault.d.ts",
       "default": "./dist/vault.js"
+    },
+    "./aws-secrets-manager": {
+      "types": "./dist/aws-secrets-manager.d.ts",
+      "default": "./dist/aws-secrets-manager.js"
+    }
+  },
+  "peerDependencies": {
+    "@aws-sdk/client-secrets-manager": ">=3"
+  },
+  "peerDependenciesMeta": {
+    "@aws-sdk/client-secrets-manager": {
+      "optional": true
     }
   }
 }
