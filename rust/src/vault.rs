@@ -3,9 +3,10 @@
 //! `GET <address>/v1/<mount>/data/<name>`.
 //!
 //! Settings: `address`, an http or https URL with no query or fragment; `mount`, by
-//! default `secret`, with no empty, `.` or `..` part; and
+//! default `secret`, a `/` at either end dropped, with no empty, `.` or `..` part
+//! and no `%`, `?` or `#`; and
 //! `auth`, whose `method` is `kubernetes`, with `role`, `tokenFile` (the service
-//! account's token) and `path` (by default `kubernetes`), or `token`, with
+//! account's token) and `path` (by default `kubernetes`, as `mount`), or `token`, with
 //! `tokenFile` (the store's token). In code, `httpClient`, an [`HttpClient`], for a
 //! private certificate authority or a proxy.
 //!
@@ -41,9 +42,9 @@ pub(crate) fn from_config(config: &Config) -> Result<Box<dyn Store>, Error> {
         .unwrap_or_default()
         .trim_matches('/');
     let mount = if mount.is_empty() { "secret" } else { mount };
-    if mount.split('/').any(|s| matches!(s, "" | "." | "..")) {
+    if !plain(mount) {
         return Err(bad(
-            r#"setting "mount" must have no empty, "." or ".." part"#,
+            r##"setting "mount" must have no empty, "." or ".." part, and no "%", "?" or "#""##,
         ));
     }
     let auth = match config.get("auth") {
@@ -56,6 +57,11 @@ pub(crate) fn from_config(config: &Config) -> Result<Box<dyn Store>, Error> {
     let role = auth.string("role")?.unwrap_or_default();
     let path = auth.string("path")?.unwrap_or_default().trim_matches('/');
     let path = if path.is_empty() { "kubernetes" } else { path };
+    if !plain(path) {
+        return Err(bad(
+            r##"setting "auth.path" must have no empty, "." or ".." part, and no "%", "?" or "#""##,
+        ));
+    }
     let login = match auth.string("method")? {
         Some("kubernetes") if !role.is_empty() && !token_file.is_empty() => {
             let login = ["v1", "auth"].into_iter().chain(path.split('/'));
@@ -235,6 +241,12 @@ impl Vault {
         }
         Ok((answer.status(), body))
     }
+}
+
+/// Whether `path`, a mount, names one place as written: no empty or dot part, and
+/// no `%`, which another client could decode into one, nor a `?` or `#`.
+fn plain(path: &str) -> bool {
+    !path.split('/').any(|s| matches!(s, "" | "." | "..")) && !path.contains(['%', '?', '#'])
 }
 
 /// `base` with `segments` added to its path, each percent-encoded, so that none can

@@ -12,8 +12,8 @@ pub type FileFor = Arc<dyn Fn(&str) -> String + Send + Sync>;
 /// A store that reads `<dir>/<file_for(name)>`, or `<dir>/<name>` without
 /// `file_for`. Every read is afresh, so a mounted Kubernetes Secret's updates are
 /// seen. A name, or a mapped path, that leads outside `dir`, symlinks included,
-/// or that holds a NUL byte, is `not_found`. A `dir` that does not exist is
-/// `unavailable`.
+/// or that holds a NUL byte, is `not_found`. A `dir` that cannot be opened as a
+/// directory is `unavailable`; a file that may not be read is `denied`.
 pub fn new(dir: impl Into<PathBuf>, file_for: Option<FileFor>) -> Box<dyn Store> {
     Box::new(File {
         dir: dir.into(),
@@ -46,9 +46,13 @@ impl Store for File {
             };
             // A path that leads outside dir is refused by name, before any file is touched.
             let file = beneath(&file).ok_or_else(not_found)?;
-            let root = tokio::fs::canonicalize(&self.dir).await.map_err(|e| {
-                Error::new(Kind::Unavailable, "cannot open the directory").with_source(e)
-            })?;
+            let unreachable = || Error::new(Kind::Unavailable, "cannot open the directory");
+            let root = tokio::fs::canonicalize(&self.dir)
+                .await
+                .map_err(|e| unreachable().with_source(e))?;
+            if !tokio::fs::metadata(&root).await.is_ok_and(|m| m.is_dir()) {
+                return Err(unreachable());
+            }
             // shortcut: the symlink check and the read are two steps, so a directory swapped for a link between them is followed; upgrade to openat2 with RESOLVE_BENEATH if dir may be written by an attacker.
             let read = async {
                 let real = tokio::fs::canonicalize(root.join(file)).await?;

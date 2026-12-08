@@ -42,6 +42,8 @@ const required = [
   "open:empty-name",
   "name:nul",
   "fields:invalid-utf8",
+  "vault:auth-path",
+  "file:dir-not-a-directory",
 ];
 
 test("each case has a name, providers and tags", () => {

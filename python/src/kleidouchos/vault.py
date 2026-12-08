@@ -1,8 +1,9 @@
 """The ``vault`` provider, also registered as ``openbao``: HashiCorp Vault, and OpenBao, which keeps Vault's API.
 
 Config: ``address``, an http or https URL with no query or fragment; ``mount``, default ``secret``,
-with no empty, ``.`` or ``..`` part; ``auth``, whose ``method`` is ``kubernetes``, with
-``role``, ``tokenFile`` and ``path`` (default ``kubernetes``), or ``token``, with ``tokenFile``; and in
+a ``/`` at either end dropped, with no empty, ``.`` or ``..`` part and no ``%``, ``?`` or ``#``;
+``auth``, whose ``method`` is ``kubernetes``, with ``role``, ``tokenFile`` and ``path`` (default
+``kubernetes``, as ``mount``), or ``token``, with ``tokenFile``; and in
 code an optional ``httpClient``, an ``httpx.AsyncClient``. A name is read from
 ``<address>/v1/<mount>/data/<name>``, the key-value store version 2. A token the store refuses leads to
 one fresh sign-in, and concurrent reads share it.
@@ -187,8 +188,8 @@ def _open(config: Config) -> _Vault:
     if not ok or "?" in address or "#" in address:
         raise bad("address must be an http or https URL with no query or fragment")
     mount = _text(config, "mount").strip("/") or "secret"
-    if any(s in ("", ".", "..") for s in mount.split("/")):
-        raise bad("mount must have no empty, . or .. part")
+    if not _plain(mount):
+        raise bad("mount must have no empty, . or .. part, and no %, ? or #")
     auth = config.get("auth")
     if auth is None:
         auth = {}
@@ -196,6 +197,8 @@ def _open(config: Config) -> _Vault:
         raise bad("auth must be an object")
     method, role, token_file = (_text(auth, k) for k in ("method", "role", "tokenFile"))
     login = _text(auth, "path").strip("/") or "kubernetes"
+    if not _plain(login):
+        raise bad("auth.path must have no empty, . or .. part, and no %, ? or #")
     if method == "kubernetes" and not (role and token_file):
         raise bad("auth method kubernetes needs role and tokenFile")
     if method == "token" and not token_file:
@@ -207,6 +210,13 @@ def _open(config: Config) -> _Vault:
         raise bad("httpClient must be an httpx.AsyncClient")
     base = address.rstrip("/")
     return _Vault(base, quote(mount), method, role, token_file, quote(login), client)
+
+
+def _plain(path: str) -> bool:
+    """Whether a mount names one place as written: no empty or dot part, and no ``%``, which
+    another client could decode into one, nor a ``?`` or ``#``."""
+    parts_ok = all(s not in ("", ".", "..") for s in path.split("/"))
+    return parts_ok and not any(c in path for c in "%?#")
 
 
 register("vault", _open)

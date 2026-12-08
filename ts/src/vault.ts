@@ -11,19 +11,24 @@ const text = (v: unknown) => typeof v === "string" && v !== "";
 // An empty, `.` or `..` part would climb out of its place once fetch normalises the URL.
 const climbs = (path: string) =>
   path.split("/").some((s) => s === "" || s === "." || s === "..");
+// A mount or a login path names one place as written: not even a percent-encoded dot part, and
+// no `?` or `#`, which would end the path.
+const plain = (path: string) => !climbs(path) && !/[%?#]/.test(path);
+// A `/` at either end is dropped, and nothing left means the default.
+const trimmed = (v: unknown, otherwise: string) =>
+  typeof v === "string"
+    ? v.replace(/^\/+|\/+$/g, "") || otherwise
+    : (v ?? otherwise);
 
 /**
  * Vault and OpenBao, which keeps Vault's API. Config: `address`, `mount` (default `secret`; a `/`
- * at either end is dropped), `auth` (`kubernetes` with `role`, `tokenFile`, `path`; or `token`
- * with `tokenFile`), and in code an optional `fetch`. A token the store refuses leads to one
+ * at either end is dropped), `auth` (`kubernetes` with `role`, `tokenFile`, `path`, default
+ * `kubernetes`, as `mount`; or `token` with `tokenFile`), and in code an optional `fetch`. A token the store refuses leads to one
  * fresh sign-in; concurrent reads share it, and each keeps its own signal and limit.
  */
 const vault: Factory = (config: Config) => {
   const { address, mount: given, auth, fetch: send = fetch } = config;
-  const mount =
-    typeof given === "string"
-      ? given.replace(/^\/+|\/+$/g, "") || "secret"
-      : (given ?? "secret");
+  const mount = trimmed(given, "secret");
   const bad = (what: string) =>
     new KleidouchosError("invalid_config", `vault: ${what}`);
   if (!text(address)) throw bad("address is missing");
@@ -39,20 +44,23 @@ const vault: Factory = (config: Config) => {
   if (/[?#]/.test(base.href))
     throw bad("address must have no query or fragment");
   if (!text(mount)) throw bad("mount must be text");
-  if (climbs(mount as string))
-    throw bad("mount must have no empty, . or .. part");
+  if (!plain(mount as string))
+    throw bad("mount must have no empty, . or .. part, and no %, ? or #");
   if (typeof auth !== "object" || auth === null) throw bad("auth is missing");
   const {
     method,
     role,
     tokenFile,
-    path = "kubernetes",
+    path: givenPath,
   } = auth as Record<string, unknown>;
+  const path = trimmed(givenPath, "kubernetes");
   if (method !== "kubernetes" && method !== "token")
     throw bad("auth.method must be kubernetes or token");
   if (!text(tokenFile)) throw bad("auth.tokenFile is missing");
   if (method === "kubernetes" && !text(role)) throw bad("auth.role is missing");
   if (!text(path)) throw bad("auth.path must be text");
+  if (!plain(path as string))
+    throw bad("auth.path must have no empty, . or .. part, and no %, ? or #");
   if (typeof send !== "function") throw bad("fetch must be a function");
   const call = send as typeof fetch;
 

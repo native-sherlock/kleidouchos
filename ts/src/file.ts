@@ -1,4 +1,4 @@
-import { readFile, realpath } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { type Config, KleidouchosError, register, Secret } from "./index.ts";
 
@@ -27,11 +27,14 @@ register("file", (config: Config) => {
       )
         throw new KleidouchosError("not_found", "no secret has that name");
       try {
-        const top = await realpath(root).catch((err) => {
-          throw new KleidouchosError("unavailable", "dir cannot be reached", {
-            cause: err,
+        const unreachable = (cause?: unknown) =>
+          new KleidouchosError("unavailable", "dir cannot be reached", {
+            cause,
           });
+        const top = await realpath(root).catch((err) => {
+          throw unreachable(err);
         });
+        if (!(await stat(top)).isDirectory()) throw unreachable();
         // A symlink inside dir that leads outside it is refused, as a name that does; one that stays inside (a mounted Kubernetes Secret) is read.
         const real = relative(top, await realpath(path));
         if (real === ".." || real.startsWith("../") || isAbsolute(real))

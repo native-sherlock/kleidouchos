@@ -56,11 +56,8 @@ func newStore(cfg kleidouchos.Config) (*store, error) {
 	if mount = strings.Trim(mount, "/"); mount == "" {
 		mount = "secret"
 	}
-	// JoinPath cleans the URL's path, so an empty or dot part would read another mount.
-	for seg := range strings.SplitSeq(mount, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return nil, bad(`setting "mount" must have no empty, "." or ".." part`)
-		}
+	if !plainPath(mount) {
+		return nil, bad(`setting "mount" must have no empty, "." or ".." part, and no "%%", "?" or "#"`)
 	}
 	auth, err := cfg.Map("auth")
 	if err != nil {
@@ -87,6 +84,9 @@ func newStore(cfg kleidouchos.Config) (*store, error) {
 	}
 	if s.loginPath = strings.Trim(s.loginPath, "/"); s.loginPath == "" {
 		s.loginPath = "kubernetes"
+	}
+	if !plainPath(s.loginPath) {
+		return nil, bad(`setting "auth.path" must have no empty, "." or ".." part, and no "%%", "?" or "#"`)
 	}
 	switch s.method {
 	case "kubernetes":
@@ -255,4 +255,16 @@ func init() {
 	}
 	kleidouchos.Register("vault", factory)
 	kleidouchos.Register("openbao", factory)
+}
+
+// plainPath reports whether p, a mount, names one path in the URL as written:
+// JoinPath cleans the path, so an empty or dot part, even percent-encoded, would
+// name another one, and a "?" or "#" would end the path.
+func plainPath(p string) bool {
+	for seg := range strings.SplitSeq(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return !strings.ContainsAny(p, "%?#")
 }

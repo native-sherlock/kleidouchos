@@ -2,6 +2,15 @@
 
 Every language is released at the same version, and one version means the same behaviour everywhere: the [specification](docs/specification.md) at that version, checked by the [conformance cases](conformance/). Below 1.0, a minor version can change behaviour; a patch version only fixes it.
 
+## 0.2.1 (unreleased)
+
+### Fixed
+
+- **`vault`, every language:** a `mount` holding a `%`, `?` or `#` is `invalid_config` when the store is opened. In Go and TypeScript, a percent-encoded dot part, such as `kv/%2e%2e/sys`, sent reads to another mount; in Rust and Python the mount was taken as written and reads failed at the store.
+- **`vault`, every language:** the Kubernetes sign-in's `auth.path` is held to the same rules as `mount`: an empty, `.` or `..` part, or a `%`, `?` or `#`, is `invalid_config`. Before, a `..` part could send the sign-in to another path.
+- **`vault`, TypeScript:** `auth.path` drops a `/` at either end, and an empty one means `kubernetes`, as in the other languages. Before, it was used as written, and an empty one was `invalid_config`.
+- **`file`, TypeScript and Rust:** a `dir` that is not a directory is `unavailable`, as in Go and Python. It was `not_found`.
+
 ## 0.2.0 (2026-12-08)
 
 ### Added
