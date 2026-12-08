@@ -22,3 +22,13 @@ Read `docs/specification.md`. A change that does not fit it starts with a change
 ## Commits
 
 Commit each independently tested slice with its tests and docs, and push it. A change a user can see gets a line in `CHANGELOG.md`, under the next version, in the same commit; a release dates its section. Use a short imperative subject. In the body, give the reason and the verification command with its outcome. For a fix, include the root cause and the regression evidence. Omit co-author trailers.
+
+## Releasing
+
+Every language is released together, at one version, by `.github/workflows/release.yml`:
+
+1. In one commit, set the version in `rust/Cargo.toml`, `python/pyproject.toml` and `ts/package.json` (with their lockfiles), and date its section of `CHANGELOG.md`. `scripts/release-notes X.Y.Z` checks both, and prints the release's notes.
+2. Push it, wait for CI, then push the tag `vX.Y.Z` on that commit.
+3. The workflow checks and tests the tag, then waits for the owner to approve the jobs on the environment `release`. Approved, it publishes to crates.io, PyPI and npm through trusted publishing (no token is stored anywhere), then tags the Go modules `go/vX.Y.Z` and `go/aws-secrets-manager/vX.Y.Z` and creates the GitHub release.
+
+If a job fails, re-run the failed jobs: each publishes to one place, and the Go tags and the release come only after every registry has the version. The AWS Go module's `go.mod` names the oldest core it works with; raising it needs that core already tagged, so it is done after the release that tags it.

@@ -1,0 +1,93 @@
+name: release
+# A tag vX.Y.Z releases that version in every language: checked, tested, then published once the
+# owner approves the jobs waiting on the environment "release". crates.io, PyPI and npm trust this
+# workflow and that environment (trusted publishing), so no token is stored. AGENTS.md, Releasing.
+on:
+  push:
+    tags: ["v*"]
+permissions: {}
+concurrency: release
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/release-notes "${GITHUB_REF_NAME#v}"
+
+  test:
+    needs: check
+    permissions: { contents: read }
+    uses: ./.github/workflows/ci.yml
+
+  crates:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: release
+    permissions: { contents: read, id-token: write }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with: { toolchain: "1.100" }
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - run: cargo publish --locked
+        working-directory: rust
+        env: { CARGO_REGISTRY_TOKEN: "${{ steps.auth.outputs.token }}" }
+
+  pypi:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: release
+    permissions: { contents: read, id-token: write }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv build && uv publish --trusted-publishing always
+        working-directory: python
+
+  npm:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: release
+    permissions: { contents: read, id-token: write }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: "1.4" }
+      # Trusted publishing needs npm 11.5.1 or newer, which Node 24 and newer bring.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+      - run: bun install --frozen-lockfile && npm publish
+        working-directory: ts
+
+  # Last, so a version is only tagged for Go and announced once every registry has it.
+  github:
+    needs: [crates, pypi, npm]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag the Go modules
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          git tag "go/v$v"
+          git tag "go/aws-secrets-manager/v$v"
+          git push origin "go/v$v" "go/aws-secrets-manager/v$v"
+      - name: Create the release
+        run: |
+          scripts/release-notes "${GITHUB_REF_NAME#v}" > notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "kleidouchos ${GITHUB_REF_NAME#v}" --notes-file notes.md
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - name: Have the Go module proxy fetch both modules
+        run: |
+          for m in go go/aws-secrets-manager; do
+            curl -fsS --retry 5 --retry-all-errors \
+              "https://proxy.golang.org/github.com/native-sherlock/kleidouchos/$m/@v/$GITHUB_REF_NAME.info"
+            echo
+          done

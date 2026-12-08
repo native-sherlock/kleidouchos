@@ -1,0 +1,35 @@
+#!/bin/sh
+# Checks that every package is at version $1 and that CHANGELOG.md dates its section, then
+# prints that section, with how to install, as the release's notes. The release workflow runs it.
+set -eu
+v=${1:?usage: scripts/release-notes VERSION}
+here="$(cd "$(dirname "$0")/.." && pwd)"
+fail() {
+	echo "release-notes: $*" >&2
+	exit 1
+}
+
+grep -qx "version = \"$v\"" "$here/rust/Cargo.toml" || fail "rust/Cargo.toml is not at $v"
+grep -qx "version = \"$v\"" "$here/python/pyproject.toml" || fail "python/pyproject.toml is not at $v"
+grep -qx "  \"version\": \"$v\"," "$here/ts/package.json" || fail "ts/package.json is not at $v"
+
+heading=$(grep -x "## $v (.*)" "$here/CHANGELOG.md") || fail "CHANGELOG.md has no section for $v"
+echo "$heading" | grep -qE '\([0-9]{4}-[0-9]{2}-[0-9]{2}\)$' || fail "CHANGELOG.md does not date $v: $heading"
+
+# The section's body, with its links to files of the repository made absolute, at this version.
+awk -v h="$heading" '$0 == h { on = 1; next } on && /^## / { exit } on' "$here/CHANGELOG.md" |
+	sed -E "s#\]\(([a-zA-Z][a-zA-Z0-9_./-]*)\)#](https://github.com/native-sherlock/kleidouchos/blob/v$v/\1)#g" |
+	sed -e '1{/^$/d;}'
+cat <<EOF
+### Install
+
+\`\`\`sh
+bun add kleidouchos                                  # or: npm install kleidouchos
+go get github.com/native-sherlock/kleidouchos/go@v$v
+go get github.com/native-sherlock/kleidouchos/go/aws-secrets-manager@v$v
+cargo add kleidouchos --features vault
+uv add 'kleidouchos[vault]'                          # or: pip install
+\`\`\`
+
+Every language follows the [specification](https://github.com/native-sherlock/kleidouchos/blob/v$v/docs/specification.md) at this version. The full history is in [CHANGELOG.md](https://github.com/native-sherlock/kleidouchos/blob/main/CHANGELOG.md).
+EOF
