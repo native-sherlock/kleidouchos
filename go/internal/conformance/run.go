@@ -132,6 +132,11 @@ func runCase(t *testing.T, c *Case, fx Fixture) {
 func runGet(t *testing.T, i int, store kleidouchos.Store, s Step, fx Fixture) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	if s.LimitMs > 0 {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, time.Duration(s.LimitMs)*time.Millisecond)
+		defer stop()
+	}
 	if s.Signal == "cancelled" {
 		cancel()
 	}

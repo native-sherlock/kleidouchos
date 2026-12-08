@@ -49,6 +49,7 @@ type Step struct {
 	Get         *string
 	Fresh       bool
 	Signal      string
+	LimitMs     int `json:"limitMs"`
 	Concurrent  int
 	Set         map[string]Value
 	Delete      *string

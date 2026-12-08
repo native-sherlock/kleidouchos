@@ -16,7 +16,8 @@ const text = (v: unknown) => typeof v === "string" && v !== "";
  * reads share it.
  */
 const vault: Factory = (config: Config) => {
-  const { address, mount = "secret", auth, fetch: send = fetch } = config;
+  const { address, mount: given, auth, fetch: send = fetch } = config;
+  const mount = given === "" ? "secret" : (given ?? "secret");
   const bad = (what: string) =>
     new KleidouchosError("invalid_config", `vault: ${what}`);
   if (!text(address)) throw bad("address is missing");
@@ -26,6 +27,8 @@ const vault: Factory = (config: Config) => {
   } catch {
     throw bad("address is not a URL");
   }
+  if (base.protocol !== "http:" && base.protocol !== "https:")
+    throw bad("address must be an http or https URL");
   if (!text(mount)) throw bad("mount must be text");
   if (typeof auth !== "object" || auth === null) throw bad("auth is missing");
   const {

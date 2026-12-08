@@ -18,7 +18,7 @@ A file is `{ "cases": [...] }`. A case has:
 
 A step is one of:
 
-- `{ "get": name, "fresh"?: true, "signal"?: "cancelled", "concurrent"?: n, "expect": ... }`. `signal: "cancelled"` cancels the caller's context or `AbortSignal` before the read. `concurrent: n` makes `n` reads at once; each must meet `expect`.
+- `{ "get": name, "fresh"?: true, "signal"?: "cancelled" | "idle", "limitMs"?: n, "concurrent"?: n, "expect": ... }`. `signal: "cancelled"` cancels the caller's context or `AbortSignal` before the read; `"idle"` passes one that is never cancelled. `limitMs` is the caller's own limit: a context deadline in Go, the `timeoutMs` option in TypeScript. `concurrent: n` makes `n` reads at once; each must meet `expect`.
 - `{ "set": { name: value } }`: changes the store between reads.
 - `{ "delete": name }`: deletes the secret in the store, as an operator would (on AWS, with its default recovery window, so the secret is scheduled for deletion).
 - `{ "revoke_token": true }`: makes the store refuse the token the provider last sent, as if it had expired.

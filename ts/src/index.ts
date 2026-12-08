@@ -59,8 +59,10 @@ export class Secret {
 export type GetOptions = {
   /** Skip any cache. */
   fresh?: boolean;
-  /** Stops the read when aborted. With none, a read gives up after 10 seconds. */
+  /** Stops the read when aborted. It only cancels: the limit below still applies. */
   signal?: AbortSignal;
+  /** The caller's own limit in milliseconds, in place of the 10 seconds a read gives up after. */
+  timeoutMs?: number;
 };
 
 export interface Store {
@@ -112,7 +114,10 @@ export function open(config: Config): Store {
   const inner = factory(config);
   return {
     async get(name, options = {}) {
-      const signal = options.signal ?? AbortSignal.timeout(defaultLimitMs);
+      const limit = AbortSignal.timeout(options.timeoutMs ?? defaultLimitMs);
+      const signal = options.signal
+        ? AbortSignal.any([options.signal, limit])
+        : limit;
       signal.throwIfAborted();
       if (name === "")
         throw new KleidouchosError("not_found", "a secret's name is empty");

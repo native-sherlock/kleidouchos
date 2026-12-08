@@ -49,7 +49,7 @@ Both languages follow this section, and one set of conformance cases tests them 
 
 ### Reading
 
-`get(name, options) → Secret`, where `options.fresh` skips any cache, so a caller whose login has just failed reads the current value. A read stops when the caller cancels it (Go's `context`, an `AbortSignal` in TypeScript), and after 10 seconds when the caller set no limit.
+`get(name, options) → Secret`, where `options.fresh` skips any cache, so a caller whose login has just failed reads the current value. A read stops when the caller cancels it (Go's `context`, an `AbortSignal` in TypeScript), and after 10 seconds unless the caller sets its own limit: a deadline on the `context` in Go, `options.timeoutMs` in TypeScript. A signal that only cancels does not remove the 10 seconds.
 
 A `Secret` gives:
 

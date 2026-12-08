@@ -33,6 +33,8 @@ const required = [
   "file:symlink-inside",
   "vault:name-segments",
   "aws:deleted",
+  "caller-limit",
+  "cancel-only-signal",
 ];
 
 test("each case has a name, providers and tags", () => {

@@ -24,7 +24,8 @@ type Expect = {
 type Step = {
   get?: string;
   fresh?: boolean;
-  signal?: "cancelled";
+  signal?: "cancelled" | "idle";
+  limitMs?: number;
   concurrent?: number;
   expect?: Expect;
   set?: Record<string, Value>;
@@ -141,9 +142,18 @@ async function run(c: Case, fx: Fixture, logs: string[]) {
       const { get: name, expect = {} } = step;
       const once = async () => {
         const t0 = Date.now();
-        const signal = step.signal ? AbortSignal.abort() : undefined;
+        const signal =
+          step.signal === "cancelled"
+            ? AbortSignal.abort()
+            : step.signal === "idle"
+              ? new AbortController().signal
+              : undefined;
         try {
-          const secret = await s.get(name, { fresh: step.fresh, signal });
+          const secret = await s.get(name, {
+            fresh: step.fresh,
+            signal,
+            timeoutMs: step.limitMs,
+          });
           assert.equal(expect.stopped, undefined, "read should have stopped");
           assert.equal(
             expect.error,
