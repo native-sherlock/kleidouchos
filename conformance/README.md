@@ -1,6 +1,6 @@
 # Conformance cases
 
-Data, not code: both languages read every `*.json` here and run each case against each provider it lists. A provider is not released until it passes the cases that name it.
+Data, not code: every language reads every `*.json` here and run each case against each provider it lists. A provider is not released until it passes the cases that name it.
 
 A file is `{ "cases": [...] }`. A case has:
 
@@ -18,7 +18,7 @@ A file is `{ "cases": [...] }`. A case has:
 
 A step is one of:
 
-- `{ "get": name, "fresh"?: true, "signal"?: "cancelled" | "idle", "limitMs"?: n, "concurrent"?: n, "expect": ... }`. `signal: "cancelled"` cancels the caller's context or `AbortSignal` before the read; `"idle"` passes one that is never cancelled. `limitMs` is the caller's own limit: a context deadline in Go, the `timeoutMs` option in TypeScript. `concurrent: n` makes `n` reads at once; each must meet `expect`.
+- `{ "get": name, "fresh"?: true, "signal"?: "cancelled" | "idle", "limitMs"?: n, "concurrent"?: n, "expect": ... }`. `signal: "cancelled"` cancels the read before it starts, the way its language cancels one (the specification's Reading; in Rust the harness drops the read before polling it); `"idle"` cancels nothing, and where the language passes a context or a signal, passes one that is never cancelled. `limitMs` is the caller's own limit, in its language's form. `concurrent: n` makes `n` reads at once; each must meet `expect`.
 - `{ "set": { name: value } }`: changes the store between reads.
 - `{ "delete": name }`: deletes the secret in the store, as an operator would (on AWS, with its default recovery window, so the secret is scheduled for deletion).
 - `{ "revoke_token": true }`: makes the store refuse the token the provider last sent, as if it had expired.
@@ -28,7 +28,7 @@ A step is one of:
 - `{ "bytes": "..." }` (or `{ "base64": "..." }`): `bytes()` equals it.
 - `{ "fields": { ... } }`: `fields()` equals it.
 - `{ "error": kind }`: the call fails with that error kind. `fields()` errors are on the step that calls it: `{ "get": name, "expect": { "fieldsError": kind } }`.
-- `{ "stopped": true, "elapsedMs"?: { "min": n, "max": n } }`: the read ended without a secret because it was cancelled or timed out. The specification names no error kind for this, so the harness checks the language's own (`context.Canceled` or `DeadlineExceeded` in Go, an `AbortError` or `TimeoutError` in TypeScript).
+- `{ "stopped": true, "elapsedMs"?: { "min": n, "max": n } }`: the read ended without a secret because it was cancelled or timed out. The specification names no error kind for this, so the harness checks that the read ended as the specification's Reading says for its language.
 
 Any `expect` may add `signins: n`, the number of sign-ins the store saw since the case began. Only the `kubernetes` method signs in against the store (the `token` method sends the token as it is), so a case with `signins` uses `kubernetes`.
 

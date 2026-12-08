@@ -1,10 +1,17 @@
 # Specification
 
-Both the TypeScript package and the Go module follow this document, and one set of conformance cases (`conformance/`) tests them both.
+Each language's library, in TypeScript, Go, Rust and Python, follows this document, and one set of conformance cases (`conformance/`) tests them all.
 
 ## Reading
 
-`get(name, options) → Secret`, where `options.fresh` skips any cache, so a caller whose login has just failed reads the current value. A read stops when the caller cancels it (Go's `context`, an `AbortSignal` in TypeScript), and after 10 seconds unless the caller sets its own limit: a deadline on the `context` in Go, `options.timeoutMs` in TypeScript. A signal that only cancels does not remove the 10 seconds.
+`get(name, options) → Secret`, where `options.fresh` skips any cache, so a caller whose login has just failed reads the current value. A read stops when the caller cancels it, and after 10 seconds unless the caller sets its own limit. A signal that only cancels does not remove the 10 seconds. A read that stops has no error kind of its own: it ends the way its language ends one.
+
+| Language | Cancelling a read | The caller's own limit | A stopped read ends with |
+|---|---|---|---|
+| Go | the `context` | a deadline on the `context` | `context.Canceled` or `context.DeadlineExceeded` |
+| TypeScript | `options.signal`, an `AbortSignal` | `options.timeoutMs` | the signal's reason, by default an `AbortError` or a `TimeoutError` |
+| Rust | dropping the read's future | `GetOptions::timeout` | nothing once dropped; out of time, an `Error` with no kind and `is_timeout()` true |
+| Python | cancelling the read's task | `timeout=`, in seconds | `asyncio.CancelledError` or `TimeoutError` |
 
 A `Secret` gives:
 
@@ -26,13 +33,15 @@ Every error is one of these kinds, so a caller can tell them apart without readi
 | `unknown_provider` | The configuration names a provider that is not registered |
 | `invalid_config` | The configuration is missing a setting or has a wrong one |
 
+A read that stopped (Reading) is not an error of these kinds.
+
 No error, log line or message ever holds a secret's value or a token.
 
 ## Configuration
 
-The configuration is plain data, a JSON object, so it can come from environment variables, a file or a service's response. `provider` picks the provider; the other settings are the provider's own.
+The configuration is plain data, a JSON object, so it can come from environment variables, a file or a service's response. `provider` picks the provider; the other settings are the provider's own. Settings that only code can give, such as an HTTP client or `fileFor`, go in the same object in Go, TypeScript and Python, and through `Config::with(key, value)` in Rust, whose JSON values cannot hold them.
 
-`register(id, factory)` adds a provider, so another store can be supported without changing kleidouchos.
+`register(id, factory)` adds a provider, so another store can be supported without changing kleidouchos. The built-in providers register themselves: in Go, TypeScript and Python when their package or module is imported, in Rust when they are built in (Rules for every provider).
 
 ## Providers
 
@@ -47,9 +56,9 @@ The configuration is plain data, a JSON object, so it can come from environment 
 
 ## Rules for every provider
 
-- Using one provider never installs another's dependencies. In TypeScript, kleidouchos is one npm package, `kleidouchos`, with one import path per provider (`kleidouchos/vault`, `kleidouchos/aws-secrets-manager`, `kleidouchos/file`, `kleidouchos/memory`), and AWS's SDK is an optional peer dependency that only `kleidouchos/aws-secrets-manager` needs. In Go, the core and `vault`, `file` and `memory` are one module with no dependencies, and `aws-secrets-manager` is a module of its own.
+- Using one provider never installs another's dependencies. In TypeScript, kleidouchos is one npm package, `kleidouchos`, with one import path per provider (`kleidouchos/vault`, `kleidouchos/aws-secrets-manager`, `kleidouchos/file`, `kleidouchos/memory`), and AWS's SDK is an optional peer dependency that only `kleidouchos/aws-secrets-manager` needs. In Go, the core and `vault`, `file` and `memory` are one module with no dependencies, and `aws-secrets-manager` is a module of its own. In Rust, kleidouchos is one crate, `kleidouchos`: `file` and `memory` are always in, and `vault` and `aws-secrets-manager` are features, off by default. In Python, it is one package, `kleidouchos`, with one module per provider (`kleidouchos.vault`, `kleidouchos.aws_secrets_manager`, `kleidouchos.file`, `kleidouchos.memory`), and the extras `kleidouchos[vault]` and `kleidouchos[aws]` install the first two's dependencies.
 - No cache by default. A caching wrapper, `cached(store, ttl)`, is optional, and `fresh` always passes through it.
-- The HTTP client (Go) or `fetch` (TypeScript) can be supplied, for a private certificate authority or a proxy.
+- The HTTP client can be supplied, for a private certificate authority or a proxy: an `*http.Client` in Go, `fetch` in TypeScript, a `reqwest::Client` in Rust, an `httpx.AsyncClient` in Python. A provider built on its store's own SDK, where that SDK takes no such client, follows the SDK's own settings instead.
 - A provider passes the conformance cases before it is released. `vault` is tested against both a real Vault and a real OpenBao in Docker, AWS Secrets Manager against AWS's own emulator, AWS Emulator, with its telemetry off.
 
 ## Out of scope

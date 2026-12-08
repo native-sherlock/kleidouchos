@@ -1,6 +1,6 @@
 # kleidouchos
 
-How to work on this repository. What kleidouchos does is in `README.md`, and the specification both languages keep is in `docs/specification.md`.
+How to work on this repository. What kleidouchos does is in `README.md`, and the specification every language keeps is in `docs/specification.md`.
 
 ## What goes here
 
@@ -14,9 +14,9 @@ Read `docs/specification.md`. A change that does not fit it starts with a change
 
 - **Behavior.** Start with a failing test for one observable outcome. Confirm it fails for the expected reason, make the smallest change that passes it, then refactor with the tests passing.
 - **Defects.** Reproduce the bug, find the first point where behavior diverges, and capture it in a regression test before fixing it.
-- **The conformance cases** in `conformance/` are data, run by both languages. A rule of the specification that a test can check has a case there, not a test in one language only.
-- **Stores.** Vault and OpenBao run in Docker, and the `vault` provider's cases run against both. AWS Secrets Manager is AWS Emulator, always with its telemetry off (`--telemetry off`), on `https://127.0.0.1:<port>`, reached through the SDK's own settings (`AWS_ENDPOINT_URL`, its credentials file and its certificate) in the script that runs the tests; no real AWS credentials are ever in that environment.
-- **Before committing**, run `scripts/test-all`: both languages, TypeScript on Bun and on Node, every provider against its store. Verify by running things, not by reading them.
+- **The conformance cases** in `conformance/` are data, run by every language. A rule of the specification that a test can check has a case there, not a test in one language only.
+- **Stores.** Vault and OpenBao run in Docker, and the `vault` provider's cases run against both. AWS Secrets Manager is AWS Emulator, always with its telemetry off (`--telemetry off`), on `https://127.0.0.1:<port>`, reached through the SDK's own settings (`AWS_ENDPOINT_URL`, its credentials file and its certificate), started by `scripts/aws-emulator`, which each language's test script sources; no real AWS credentials are ever in that environment.
+- **Before committing**, run `scripts/test-all`: every language, TypeScript on Bun and on Node, every provider against its store. Verify by running things, not by reading them.
 - No test, fixture or log holds anything that looks like a real secret or token.
 
 ## Commits
