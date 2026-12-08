@@ -1,0 +1,17 @@
+{
+  "name": "kleidouchos",
+  "version": "0.0.0",
+  "description": "Read secrets through one small interface, from the store your configuration names.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "lint": "biome check .",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10"
+  }
+}

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs everything: lint, then both languages. Provider cases join as their slices land.
+set -eu
+cd "$(dirname "$0")/.."
+
+(cd ts && bun install --frozen-lockfile && bun run lint)
+(cd go && gofmt -l . | (! grep .) && go vet ./... && go test ./...)
