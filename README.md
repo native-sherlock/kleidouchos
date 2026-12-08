@@ -42,12 +42,12 @@ Both languages follow this section, and one set of conformance cases tests them 
 
 ### Reading
 
-`get(name, options) → Secret`, where `options.fresh` skips any cache, so a caller whose login has just failed reads the current value.
+`get(name, options) → Secret`, where `options.fresh` skips any cache, so a caller whose login has just failed reads the current value. A read stops when the caller cancels it (Go's `context`, an `AbortSignal` in TypeScript), and after 10 seconds when the caller set no limit.
 
 A `Secret` gives:
 
 - `bytes()`: the value as stored.
-- `fields()`: the value as a map of strings. On OpenBao, the key-value store's own fields; elsewhere, the value parsed as a JSON object. A value that is not an object is an error, not an empty map.
+- `fields()`: the value as a map of strings. On OpenBao, the key-value store's own fields; elsewhere, the value parsed as a JSON object. A value that is not an object, or a field that is not a string, is an `invalid_value` error, not an empty map.
 
 kleidouchos only reads. Writing, deleting and listing are out of version 1.
 
@@ -60,6 +60,7 @@ Every error is one of these kinds, so a caller can tell them apart without readi
 | `not_found` | The store has no secret by that name, or the name is not one the store accepts |
 | `denied` | The store refused the caller, after one fresh sign-in |
 | `unavailable` | The store could not be reached, or answered with an error of its own |
+| `invalid_value` | `fields()` was asked of a value that is not an object of strings |
 | `unknown_provider` | The configuration names a provider that is not registered |
 | `invalid_config` | The configuration is missing a setting or has a wrong one |
 
@@ -76,7 +77,7 @@ The configuration is plain data, a JSON object, so it can come from environment 
 | `provider` | Settings | Signing in | Where `name` is read |
 |---|---|---|---|
 | `openbao` (Vault too: OpenBao keeps Vault's API) | `address`; `mount`, default `secret` | `auth.method` `kubernetes`, with `role`, `tokenFile` and `path` (default `kubernetes`); or `token`, with `tokenFile`. A token the store refuses as expired leads to one fresh sign-in; concurrent reads share one sign-in | `GET <address>/v1/<mount>/data/<name>`, the key-value store version 2 |
-| `aws-secrets-manager` | `region` | AWS's default credential chain: EKS Pod Identity, IRSA, environment, instance role | `GetSecretValue` with `SecretId` `name`; `SecretString` or `SecretBinary` as `bytes()` |
+| `aws-secrets-manager` | `region`, optional: by default the SDK's own (`AWS_REGION`). The SDK's own settings, such as `AWS_ENDPOINT_URL`, apply too | AWS's default credential chain: EKS Pod Identity, IRSA, environment, shared credentials file, instance role | `GetSecretValue` with `SecretId` `name`; `SecretString` or `SecretBinary` as `bytes()` |
 | `file` | `dir`; in code, an optional `fileFor(name)` | none | `<dir>/<fileFor(name)>`, by default `<dir>/<name>`. A name or a mapped path that leads outside `dir`, for example with `..`, is refused as `not_found`. Read afresh on every call, so a mounted Kubernetes Secret's updates are seen |
 | `memory` | in code, a map of names to values | none | The map. For tests |
 
@@ -84,17 +85,21 @@ The configuration is plain data, a JSON object, so it can come from environment 
 
 ### Rules for every provider
 
-- Each provider is its own package (npm) or module (Go), so using OpenBao never pulls in AWS's SDK.
+- Using one provider never installs another's dependencies. In TypeScript, kleidouchos is one npm package, `kleidouchos`, with one import path per provider (`kleidouchos/openbao`, `kleidouchos/aws-secrets-manager`, `kleidouchos/file`, `kleidouchos/memory`), and AWS's SDK is an optional peer dependency that only `kleidouchos/aws-secrets-manager` needs. In Go, the core and `openbao`, `file` and `memory` are one module with no dependencies, and `aws-secrets-manager` is a module of its own.
 - No cache by default. A caching wrapper, `cached(store, ttl)`, is optional, and `fresh` always passes through it.
 - The HTTP client (Go) or `fetch` (TypeScript) can be supplied, for a private certificate authority or a proxy.
-- A provider passes the conformance cases before it is released. OpenBao is tested against a real OpenBao in Docker, AWS Secrets Manager against LocalStack.
+- A provider passes the conformance cases before it is released. OpenBao is tested against a real OpenBao in Docker, AWS Secrets Manager against AWS's own emulator, AWS Emulator, with its telemetry off.
+
+## Runs on
+
+TypeScript: ESM only, on Bun 1.4 and newer and on Node 22 and newer; the tests run on both. Go: 1.26 and newer.
 
 ## Planned layout
 
 | Path | Holds |
 |---|---|
 | `go/` | The Go module `github.com/native-sherlock/kleidouchos/go`, with AWS Secrets Manager as a module of its own |
-| `ts/` | The TypeScript packages: the core and one per provider |
+| `ts/` | The npm package `kleidouchos`, with one import path per provider |
 | `conformance/` | The cases both languages run, as data |
 
 ## Not in version 1
