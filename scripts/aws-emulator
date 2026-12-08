@@ -1,0 +1,38 @@
+# Sourced by each language's test script: starts AWS Emulator on a free port,
+# with telemetry off, and points the AWS SDKs at it through their own settings.
+# No real AWS credentials are ever in this environment. Sets an EXIT trap that
+# removes the container.
+
+image=kleidouchos-aws-emulator
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+	# AWS ships no image: this is its own Dockerfile, which installs the package.
+	docker build -q -t "$image" - >/dev/null <<'DOCKER'
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023-minimal
+ADD https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/latest/aws-emulator-x86_64.rpm /tmp/aws-emulator.rpm
+RUN rpm -i /tmp/aws-emulator.rpm && rm /tmp/aws-emulator.rpm \
+ && mkdir -p /home/emulator && chown 1000 /home/emulator
+USER 1000
+ENV HOME=/home/emulator EMULATOR_BIND_ADDRESS=0.0.0.0
+ENTRYPOINT ["aws-emulator"]
+DOCKER
+fi
+
+aws_files=$(mktemp -d)
+aws_name=kleidouchos-aws-$$
+trap 'docker rm -f "$aws_name" >/dev/null 2>&1 || true; rm -rf "$aws_files"' EXIT
+aws_port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
+docker run -d --rm --name "$aws_name" -p "127.0.0.1:$aws_port:$aws_port" "$image" \
+	-p "$aws_port" --telemetry off --idle-timeout 3600 >/dev/null
+i=0
+until curl -sk "https://127.0.0.1:$aws_port/__admin/health" | grep -q ok; do
+	i=$((i + 1))
+	[ "$i" -lt 100 ] || { echo "AWS Emulator did not come up" >&2; exit 1; }
+	sleep 0.2
+done
+docker cp "$aws_name:/home/emulator/.aws/emulator/$aws_port/." "$aws_files"
+
+unset AWS_CONFIG_FILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
+export AWS_ENDPOINT_URL="https://127.0.0.1:$aws_port" AWS_REGION=us-east-1 AWS_EC2_METADATA_DISABLED=true
+export AWS_SHARED_CREDENTIALS_FILE="$aws_files/emulator_credentials"
+# The emulator's own certificate authority: AWS_CA_BUNDLE for the SDKs that read it, NODE_EXTRA_CA_CERTS for Node and Bun.
+export AWS_CA_BUNDLE="$aws_files/ca.pem" NODE_EXTRA_CA_CERTS="$aws_files/ca.pem"
