@@ -32,6 +32,10 @@
     "./file": {
       "types": "./dist/file.d.ts",
       "default": "./dist/file.js"
+    },
+    "./vault": {
+      "types": "./dist/vault.d.ts",
+      "default": "./dist/vault.js"
     }
   }
 }
