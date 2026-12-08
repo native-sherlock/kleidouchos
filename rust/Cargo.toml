@@ -8,8 +8,13 @@ license = "MIT"
 repository = "https://github.com/native-sherlock/kleidouchos"
 
 [dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"], optional = true }
 serde_json = "1.0.157"
 tokio = { version = "1.54.1", features = ["time", "fs"] }
 
 [dev-dependencies]
-tokio = { version = "1.54.1", features = ["macros", "rt", "test-util"] }
+tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt", "test-util"] }
+
+[features]
+# The vault provider, also accepted as openbao.
+vault = ["dep:reqwest", "tokio/sync"]

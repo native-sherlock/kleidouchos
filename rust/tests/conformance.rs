@@ -1,4 +1,5 @@
-//! Runs the cases in ../conformance against the memory and file providers, as
+//! Runs the cases in ../conformance against the memory and file providers, and
+//! with the `vault` feature against a real Vault and a real OpenBao in Docker, as
 //! conformance/README.md describes.
 
 use std::collections::HashMap;
@@ -20,16 +21,13 @@ enum Fixture {
         dir: PathBuf,
         file_for: Option<HashMap<String, String>>,
     },
+    #[cfg(feature = "vault")]
+    Vault(vault::Fixture),
 }
 
 impl Fixture {
-    fn memory(case: &Value) -> Self {
-        let values: memory::Values = Arc::new(RwLock::new(HashMap::new()));
-        let fx = Fixture::Memory(values);
-        for (name, v) in entries(&case["seed"]) {
-            fx.set(&name, v);
-        }
-        fx
+    fn memory() -> Self {
+        Fixture::Memory(Arc::new(RwLock::new(HashMap::new())))
     }
 
     fn file(case: &Value, index: usize) -> Self {
@@ -50,11 +48,7 @@ impl Fixture {
         for (name, v) in entries(&case["outside"]) {
             write(&root.join(name), &v);
         }
-        let fx = Fixture::File { dir, file_for };
-        for (name, v) in entries(&case["seed"]) {
-            fx.set(&name, v);
-        }
-        fx
+        Fixture::File { dir, file_for }
     }
 
     /// The fixture's own settings with the case's merged over them, then the code-only values.
@@ -62,8 +56,14 @@ impl Fixture {
         let mut settings = match self {
             Fixture::Memory(_) => json!({ "provider": "memory" }),
             Fixture::File { dir, .. } => json!({ "provider": "file", "dir": dir }),
+            #[cfg(feature = "vault")]
+            Fixture::Vault(v) => v.settings(),
         };
         merge(&mut settings, over);
+        #[cfg(feature = "vault")]
+        if let Fixture::Vault(v) = self {
+            v.prepare(&mut settings);
+        }
         let config = Config::new(settings);
         match self {
             Fixture::Memory(values) => config.with("values", values.clone()),
@@ -76,16 +76,27 @@ impl Fixture {
                     Arc::new(move |n: &str| map.get(n).cloned().unwrap_or_else(|| n.to_owned()));
                 config.with("fileFor", file_for)
             }
-            Fixture::File { .. } => config,
+            _ => config,
         }
     }
 
-    fn set(&self, name: &str, value: Vec<u8>) {
+    async fn set(&self, name: &str, value: Vec<u8>) {
         match self {
             Fixture::Memory(values) => {
                 values.write().unwrap().insert(name.to_owned(), value);
             }
             Fixture::File { dir, .. } => write(&dir.join(name), &value),
+            #[cfg(feature = "vault")]
+            Fixture::Vault(v) => v.set(name, value).await,
+        }
+    }
+
+    /// Sign-ins the store saw since the case began; None where nothing signs in.
+    fn signins(&self) -> Option<u64> {
+        match self {
+            #[cfg(feature = "vault")]
+            Fixture::Vault(v) => Some(v.signins()),
+            _ => None,
         }
     }
 }
@@ -183,17 +194,41 @@ async fn run(provider: &str) {
         .collect();
     assert!(!cases.is_empty(), "no case lists {provider}");
 
+    #[cfg(feature = "vault")]
+    let dev = match provider {
+        "vault" | "openbao" if std::env::var_os("KLEIDOUCHOS_NO_DOCKER").is_some() => {
+            eprintln!(
+                "{provider}: {} skipped, KLEIDOUCHOS_NO_DOCKER is set",
+                cases.len()
+            );
+            return;
+        }
+        "vault" | "openbao" => Some(Arc::new(vault::Dev::start(provider).await)),
+        _ => None,
+    };
+
     let (mut passed, mut skipped, mut failed) = (0, Vec::new(), Vec::new());
     for (i, case) in cases.iter().enumerate() {
         let fx = match provider {
-            "memory" => Fixture::memory(case),
+            "memory" => Fixture::memory(),
+            #[cfg(feature = "vault")]
+            "vault" | "openbao" => {
+                Fixture::Vault(vault::Fixture::new(dev.clone().unwrap(), case, i).await)
+            }
             _ => Fixture::file(case, i),
         };
+        for (name, v) in entries(&case["seed"]) {
+            fx.set(&name, v).await;
+        }
         let name = case["name"].as_str().unwrap();
         match run_case(case, &fx).await {
             Outcome::Passed => passed += 1,
             Outcome::Skipped(why) => skipped.push(format!("{name}: {why}")),
             Outcome::Failed(why) => failed.push(format!("{name}: {why}")),
+        }
+        #[cfg(feature = "vault")]
+        if let Fixture::Vault(v) = &fx {
+            v.clean().await;
         }
     }
     eprintln!(
@@ -232,12 +267,16 @@ async fn run_case(case: &Value, fx: &Fixture) -> Outcome {
     for (i, step) in case["steps"].as_array().into_iter().flatten().enumerate() {
         if let Some(set) = step.get("set") {
             for (name, v) in entries(set) {
-                fx.set(&name, v);
+                fx.set(&name, v).await;
             }
         } else if step.get("delete").is_some() {
             return Outcome::Skipped(format!("step {i}: the fixture cannot delete"));
         } else if step.get("revoke_token").is_some() {
-            return Outcome::Skipped(format!("step {i}: the fixture holds no token"));
+            match fx {
+                #[cfg(feature = "vault")]
+                Fixture::Vault(v) => v.revoke_token().await,
+                _ => return Outcome::Skipped(format!("step {i}: the fixture holds no token")),
+            }
         } else if step.get("get").is_some() {
             let n = step["concurrent"].as_u64().unwrap_or(1);
             let mut reads = JoinSet::new();
@@ -247,6 +286,17 @@ async fn run_case(case: &Value, fx: &Fixture) -> Outcome {
             }
             if let Some(Err(why)) = reads.join_all().await.into_iter().find(Result::is_err) {
                 return Outcome::Failed(format!("step {i}: {why}"));
+            }
+        }
+        if let Some(want) = step["expect"]["signins"].as_u64() {
+            match fx.signins() {
+                Some(got) if got == want => {}
+                Some(got) => {
+                    return Outcome::Failed(format!("step {i}: {got} sign-ins, want {want}"));
+                }
+                None => {
+                    return Outcome::Skipped(format!("step {i}: the fixture counts no sign-ins"));
+                }
             }
         }
     }
@@ -354,4 +404,553 @@ async fn memory() {
 #[tokio::test]
 async fn file() {
     run("file").await;
+}
+
+#[cfg(feature = "vault")]
+#[tokio::test]
+async fn vault() {
+    run("vault").await;
+}
+
+#[cfg(feature = "vault")]
+#[tokio::test]
+async fn openbao() {
+    run("openbao").await;
+}
+
+/// A real Vault or OpenBao in Docker for the `vault` provider's cases.
+#[cfg(feature = "vault")]
+mod vault {
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use reqwest::{Client, Method};
+    use serde_json::{Value, json};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    const ROOT_TOKEN: &str = "SENTINEL-token-root";
+
+    const TOKEN_REVIEW: &str = r#"{"apiVersion":"authentication.k8s.io/v1","kind":"TokenReview","status":{"authenticated":true,"user":{"username":"system:serviceaccount:default:myapp","uid":"1","groups":["system:serviceaccounts"]}}}"#;
+
+    // A sync caller may run each read on a runtime of its own: no pooled connection
+    // may outlive the runtime that made it.
+    #[test]
+    fn a_store_serves_reads_from_separate_runtimes() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { continue };
+                std::thread::spawn(move || {
+                    use std::io::{Read, Write};
+                    let body = r#"{"data":{"data":{"username":"app"}}}"#;
+                    let mut buf = [0u8; 4096];
+                    // Keep-alive: answer every request on the connection until the client closes it.
+                    while matches!(conn.read(&mut buf), Ok(n) if n > 0) {
+                        let answer = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        );
+                        if conn.write_all(answer.as_bytes()).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("separate-runtimes");
+        std::fs::create_dir_all(&dir).unwrap();
+        let token_file = dir.join("token");
+        std::fs::write(&token_file, "SENTINEL-token-1").unwrap();
+        let store = kleidouchos::open(kleidouchos::Config::new(json!({
+            "provider": "vault",
+            "address": address,
+            "auth": { "method": "token", "tokenFile": token_file },
+        })))
+        .unwrap();
+        for _ in 0..5 {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let secret = runtime
+                .block_on(store.get("myapp/db", kleidouchos::GetOptions::default()))
+                .unwrap();
+            assert_eq!(secret.fields().unwrap()["username"], "app");
+        }
+    }
+
+    // Rust cancels by dropping, which no case can express mid-sign-in: the sign-in
+    // shared by every read must survive the read that started it being dropped.
+    #[tokio::test]
+    async fn a_read_dropped_mid_sign_in_leaves_the_next_read_working() {
+        let logins = Arc::new(AtomicU64::new(0));
+        let seen = logins.clone();
+        let port = serve(move |req| {
+            let login = req.path.ends_with("/login");
+            let first = login && seen.fetch_add(1, Ordering::SeqCst) == 0;
+            async move {
+                if first {
+                    std::future::pending::<()>().await;
+                }
+                let answer = match login {
+                    true => r#"{"auth":{"client_token":"SENTINEL-token-2"}}"#,
+                    false => r#"{"data":{"data":{"username":"app"}}}"#,
+                };
+                (200, answer.to_owned())
+            }
+        })
+        .await;
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("dropped-mid-sign-in");
+        std::fs::create_dir_all(&dir).unwrap();
+        let token_file = dir.join("token");
+        std::fs::write(&token_file, "SENTINEL-token-1").unwrap();
+        let store = kleidouchos::open(kleidouchos::Config::new(json!({
+            "provider": "vault",
+            "address": format!("http://127.0.0.1:{port}"),
+            "auth": { "method": "kubernetes", "role": "myapp", "tokenFile": token_file },
+        })))
+        .unwrap();
+        let options = kleidouchos::GetOptions {
+            timeout: Some(Duration::from_millis(500)),
+            ..Default::default()
+        };
+
+        let stopped = store.get("myapp/db", options).await.unwrap_err();
+        assert!(stopped.is_timeout(), "{stopped}");
+        let secret = store.get("myapp/db", options).await.unwrap();
+        assert_eq!(secret.fields().unwrap()["username"], "app");
+        assert_eq!(logins.load(Ordering::SeqCst), 2);
+    }
+
+    // No case can hand over a client: this one reaches the store only through its proxy.
+    #[tokio::test]
+    async fn a_supplied_http_client_is_used() {
+        let answer = r#"{"data":{"data":{"username":"app"}}}"#;
+        let port = serve(|_| std::future::ready((200, answer.to_owned()))).await;
+        let proxy = reqwest::Proxy::http(format!("http://127.0.0.1:{port}")).unwrap();
+        let client = kleidouchos::vault::HttpClient::builder()
+            .proxy(proxy)
+            .build()
+            .unwrap();
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("supplied-http-client");
+        std::fs::create_dir_all(&dir).unwrap();
+        let token_file = dir.join("token");
+        std::fs::write(&token_file, "SENTINEL-token-1").unwrap();
+        let config = kleidouchos::Config::new(json!({
+            "provider": "vault",
+            "address": "http://vault.invalid",
+            "auth": { "method": "token", "tokenFile": token_file },
+        }));
+        let store = kleidouchos::open(config.with("httpClient", client)).unwrap();
+        let secret = store.get("myapp/db", Default::default()).await.unwrap();
+        assert_eq!(secret.fields().unwrap()["username"], "app");
+    }
+
+    /// The store in Docker on the host network, its Kubernetes method answered by
+    /// a TokenReview stand-in of the test's own, which counts the sign-ins. The
+    /// container is removed when this is dropped, pass or fail.
+    pub struct Dev {
+        container: String,
+        address: String,
+        reviews: Arc<AtomicU64>,
+        http: Client,
+    }
+
+    impl Drop for Dev {
+        fn drop(&mut self) {
+            let _ = Command::new("docker")
+                .args(["rm", "-f", &self.container])
+                .output();
+            let _ = std::fs::remove_dir_all(self.dir());
+        }
+    }
+
+    impl Dev {
+        pub async fn start(which: &str) -> Dev {
+            let (image, env) = match which {
+                "vault" => ("hashicorp/vault:latest", "VAULT"),
+                _ => ("openbao/openbao:latest", "BAO"),
+            };
+            let reviews = Arc::new(AtomicU64::new(0));
+            let counted = reviews.clone();
+            let reviewer = serve(move |_| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                std::future::ready((200, TOKEN_REVIEW.to_owned()))
+            })
+            .await;
+            let port = free_port();
+            let dev = Dev {
+                container: format!("kleidouchos-rust-{which}-{}", std::process::id()),
+                address: format!("http://127.0.0.1:{port}"),
+                reviews,
+                http: Client::new(),
+            };
+            let out = Command::new("docker")
+                .args([
+                    "run",
+                    "-d",
+                    "--rm",
+                    "--name",
+                    &dev.container,
+                    "--network",
+                    "host",
+                ])
+                .args(["-e", &format!("{env}_DEV_ROOT_TOKEN_ID={ROOT_TOKEN}")])
+                .args(["-e", &format!("{env}_DEV_LISTEN_ADDRESS=127.0.0.1:{port}")])
+                .args([image, "server", "-dev"])
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "docker run: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            for i in 0.. {
+                if dev.api("GET", "sys/health", None).await.0 == 200 {
+                    break;
+                }
+                assert!(i < 150, "{which} did not come up");
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            let kv = json!({ "type": "kv", "options": { "version": "2" } });
+            dev.must("POST", "sys/mounts/kv", kv).await;
+            let policy = "path \"secret/data/*\" { capabilities = [\"read\"] }\npath \"kv/data/*\" { capabilities = [\"read\"] }";
+            dev.must(
+                "PUT",
+                "sys/policies/acl/kv-read",
+                json!({ "policy": policy }),
+            )
+            .await;
+            dev.must(
+                "POST",
+                "sys/auth/kubernetes",
+                json!({ "type": "kubernetes" }),
+            )
+            .await;
+            // OpenBao wants a CA certificate even though the review is plain http.
+            let config = json!({
+                "kubernetes_host": format!("http://127.0.0.1:{reviewer}"),
+                "token_reviewer_jwt": "x",
+                "disable_local_ca_jwt": true,
+                "disable_iss_validation": true,
+                "kubernetes_ca_cert": ca_cert(&dev.container),
+            });
+            dev.must("POST", "auth/kubernetes/config", config).await;
+            let role = json!({
+                "bound_service_account_names": "myapp",
+                "bound_service_account_namespaces": "default",
+                "ttl": "1h",
+            });
+            let mut reading = role.clone();
+            reading["policies"] = json!("kv-read");
+            dev.must("POST", "auth/kubernetes/role/myapp", reading)
+                .await;
+            // Signs in, but may read nothing.
+            dev.must("POST", "auth/kubernetes/role/myapp-denied", role)
+                .await;
+            dev
+        }
+
+        /// Where the cases' token files are kept.
+        fn dir(&self) -> PathBuf {
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join(&self.container)
+        }
+
+        /// Calls the store directly, as root: the status, 0 when unreachable, and the JSON answer.
+        async fn api(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+            let method = Method::from_bytes(method.as_bytes()).unwrap();
+            let mut req = self
+                .http
+                .request(method, format!("{}/v1/{path}", self.address))
+                .header("X-Vault-Token", ROOT_TOKEN);
+            if let Some(body) = body {
+                req = req.body(body.to_string());
+            }
+            let Ok(resp) = req.send().await else {
+                return (0, Value::Null);
+            };
+            let status = resp.status().as_u16();
+            let body = resp.bytes().await.unwrap_or_default();
+            (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+        }
+
+        async fn must(&self, method: &str, path: &str, body: Value) -> Value {
+            let body = (!body.is_null()).then_some(body);
+            let (status, answer) = self.api(method, path, body).await;
+            assert!(
+                (200..300).contains(&status),
+                "{method} {path}: {status} {answer}"
+            );
+            answer
+        }
+    }
+
+    /// One case's view of the store: its mount, its address (the store's, or a
+    /// faulty one in front of it), its token file and the names it seeded.
+    pub struct Fixture {
+        dev: Arc<Dev>,
+        mount: String,
+        address: String,
+        token_file: PathBuf,
+        token: Option<String>,
+        refuses: bool,
+        seeded: Mutex<Vec<String>>,
+        base: u64,
+    }
+
+    impl Fixture {
+        pub async fn new(dev: Arc<Dev>, case: &Value, index: usize) -> Fixture {
+            let dir = dev.dir().join(index.to_string());
+            std::fs::create_dir_all(&dir).unwrap();
+            let address = match case["store"].as_str() {
+                Some("down") => format!("http://127.0.0.1:{}", free_port()),
+                Some("hangs") => {
+                    let port = serve(|_| std::future::pending()).await;
+                    format!("http://127.0.0.1:{port}")
+                }
+                Some("errors") => {
+                    let (http, upstream) = (dev.http.clone(), dev.address.clone());
+                    let port = serve(move |req| {
+                        let (http, upstream) = (http.clone(), upstream.clone());
+                        async move {
+                            if req.path.contains("/data/") {
+                                let error = r#"{"errors":["internal error SENTINEL-value"]}"#;
+                                return (500, error.to_owned());
+                            }
+                            forward(&http, &upstream, req).await
+                        }
+                    })
+                    .await;
+                    format!("http://127.0.0.1:{port}")
+                }
+                _ => dev.address.clone(),
+            };
+            Fixture {
+                mount: case["config"]["mount"]
+                    .as_str()
+                    .unwrap_or("secret")
+                    .to_owned(),
+                address,
+                token_file: dir.join("token"),
+                token: case["token"].as_str().map(str::to_owned),
+                refuses: case["store"] == "refuses",
+                seeded: Mutex::new(Vec::new()),
+                base: dev.reviews.load(Ordering::SeqCst),
+                dev,
+            }
+        }
+
+        pub fn settings(&self) -> Value {
+            json!({
+                "provider": "vault",
+                "address": self.address,
+                "auth": { "method": "kubernetes", "role": "myapp", "tokenFile": self.token_file },
+            })
+        }
+
+        /// Fills the token file for the method the case ended up with: a
+        /// service-account token for `kubernetes`, a store's token for `token`.
+        pub fn prepare(&self, settings: &mut Value) {
+            let kubernetes = settings["auth"]["method"] == "kubernetes";
+            let token = match &self.token {
+                Some(token) => token.clone(),
+                None if kubernetes => fake_jwt(),
+                None => ROOT_TOKEN.to_owned(),
+            };
+            if self.refuses && kubernetes {
+                settings["auth"]["role"] = json!("myapp-denied");
+            }
+            std::fs::write(&self.token_file, token).unwrap();
+        }
+
+        /// A key-value store holds fields only, so a value that is not an object is kept as `{"value": text}`.
+        pub async fn set(&self, name: &str, value: Vec<u8>) {
+            let data = serde_json::from_slice(&value)
+                .ok()
+                .filter(Value::is_object)
+                .unwrap_or_else(|| json!({ "value": String::from_utf8_lossy(&value) }));
+            let path = format!("{}/data/{name}", self.mount);
+            self.dev.must("POST", &path, json!({ "data": data })).await;
+            self.seeded.lock().unwrap().push(name.to_owned());
+        }
+
+        /// Makes the store refuse every token a Kubernetes sign-in gave, as if each had expired.
+        pub async fn revoke_token(&self) {
+            let listed = self
+                .dev
+                .must("LIST", "auth/token/accessors", Value::Null)
+                .await;
+            for accessor in listed["data"]["keys"].as_array().into_iter().flatten() {
+                let body = json!({ "accessor": accessor });
+                let token = self
+                    .dev
+                    .must("POST", "auth/token/lookup-accessor", body.clone())
+                    .await;
+                let name = token["data"]["display_name"].as_str().unwrap_or_default();
+                if name.starts_with("kubernetes-") {
+                    self.dev
+                        .must("POST", "auth/token/revoke-accessor", body)
+                        .await;
+                }
+            }
+        }
+
+        pub fn signins(&self) -> u64 {
+            self.dev.reviews.load(Ordering::SeqCst) - self.base
+        }
+
+        /// Deletes what the case seeded, so the next case starts from an empty store.
+        pub async fn clean(&self) {
+            let seeded = std::mem::take(&mut *self.seeded.lock().unwrap());
+            for name in seeded {
+                let path = format!("{}/metadata/{name}", self.mount);
+                self.dev.api("DELETE", &path, None).await;
+            }
+        }
+    }
+
+    /// A self-signed certificate made by openssl; any will do.
+    fn ca_cert(name: &str) -> String {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-ca"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = Command::new("openssl")
+            .args([
+                "req",
+                "-x509",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:prime256v1",
+            ])
+            .args(["-nodes", "-subj", "/CN=test", "-days", "1", "-keyout"])
+            .arg(dir.join("k"))
+            .arg("-out")
+            .arg(dir.join("c"))
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "openssl could not make a certificate");
+        let pem = std::fs::read_to_string(dir.join("c")).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        pem
+    }
+
+    fn free_port() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    /// A service-account token with the claims the Kubernetes method reads. The
+    /// store checks it with the TokenReview stand-in, not by its signature.
+    fn fake_jwt() -> String {
+        let header = json!({ "alg": "RS256", "typ": "JWT" });
+        let claims = json!({
+            "iss": "kubernetes/serviceaccount",
+            "sub": "system:serviceaccount:default:myapp",
+            "kubernetes.io": { "namespace": "default", "serviceaccount": { "name": "myapp", "uid": "1" } },
+        });
+        let part = |v: &Value| base64url(v.to_string().as_bytes());
+        format!("{}.{}.{}", part(&header), part(&claims), base64url(b"sig"))
+    }
+
+    /// Unpadded base64url.
+    fn base64url(bytes: &[u8]) -> String {
+        const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let n = chunk
+                .iter()
+                .enumerate()
+                .fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+            for i in 0..=chunk.len() {
+                out.push(ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char);
+            }
+        }
+        out
+    }
+
+    pub struct Request {
+        method: String,
+        path: String,
+        token: Option<String>,
+        body: Vec<u8>,
+    }
+
+    /// Serves HTTP/1.1 on a free port of 127.0.0.1, one request per connection,
+    /// each answered with `answer`'s status and JSON, and gives the port.
+    async fn serve<F, A>(answer: F) -> u16
+    where
+        F: Fn(Request) -> A + Send + Sync + 'static,
+        A: Future<Output = (u16, String)> + Send + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let answer = Arc::new(answer);
+        tokio::spawn(async move {
+            while let Ok((mut conn, _)) = listener.accept().await {
+                let answer = answer.clone();
+                tokio::spawn(async move {
+                    let Some(req) = read_request(&mut conn).await else {
+                        return;
+                    };
+                    let (status, body) = answer(req).await;
+                    let head = format!(
+                        "HTTP/1.1 {status} -\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = conn.write_all((head + &body).as_bytes()).await;
+                });
+            }
+        });
+        port
+    }
+
+    async fn read_request(conn: &mut TcpStream) -> Option<Request> {
+        let mut buf = Vec::new();
+        let mut chunk = [0; 4096];
+        let end = loop {
+            if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break i + 4;
+            }
+            let n = conn.read(&mut chunk).await.ok().filter(|&n| n > 0)?;
+            buf.extend_from_slice(&chunk[..n]);
+        };
+        let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+        let header = |name: &str| {
+            head.lines().skip(1).find_map(|line| {
+                let (k, v) = line.split_once(':')?;
+                k.eq_ignore_ascii_case(name).then(|| v.trim().to_owned())
+            })
+        };
+        let length: usize = header("content-length").map_or(0, |v| v.parse().unwrap());
+        let mut body = buf.split_off(end);
+        while body.len() < length {
+            let n = conn.read(&mut chunk).await.ok().filter(|&n| n > 0)?;
+            body.extend_from_slice(&chunk[..n]);
+        }
+        let mut first = head.split(' ');
+        Some(Request {
+            method: first.next()?.to_owned(),
+            path: first.next()?.to_owned(),
+            token: header("x-vault-token"),
+            body,
+        })
+    }
+
+    /// Passes a request on to the store and gives back its answer.
+    async fn forward(http: &Client, upstream: &str, req: Request) -> (u16, String) {
+        let method = Method::from_bytes(req.method.as_bytes()).unwrap();
+        let mut out = http.request(method, format!("{upstream}{}", req.path));
+        if let Some(token) = req.token {
+            out = out.header("X-Vault-Token", token);
+        }
+        let resp = out.body(req.body).send().await.unwrap();
+        (resp.status().as_u16(), resp.text().await.unwrap())
+    }
 }

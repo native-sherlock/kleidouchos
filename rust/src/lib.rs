@@ -1,6 +1,8 @@
 //! Read secrets through one small interface, from the store your configuration names.
 //!
 //! The behaviour follows the specification in the repository's `docs/specification.md`.
+//! The `file` and `memory` providers are always in; the feature `vault` adds the
+//! [`vault`] provider, also accepted as `openbao`.
 //!
 //! ```
 //! use kleidouchos::{Config, GetOptions, open};
@@ -27,6 +29,8 @@ mod config;
 pub mod file;
 pub mod memory;
 mod secret;
+#[cfg(feature = "vault")]
+pub mod vault;
 
 pub use cached::cached;
 pub use config::Config;
@@ -168,6 +172,8 @@ pub fn open(config: Config) -> Result<Box<dyn Store>, Error> {
         (Some(factory), _) => factory(&config)?,
         (None, "file") => file::from_config(&config)?,
         (None, "memory") => memory::from_config(&config)?,
+        #[cfg(feature = "vault")]
+        (None, "vault" | "openbao") => vault::from_config(&config)?,
         _ => {
             return Err(Error::new(
                 Kind::UnknownProvider,
@@ -269,6 +275,17 @@ mod tests {
             idle,
             "dropping the read stops the store's"
         );
+    }
+
+    #[cfg(not(feature = "vault"))]
+    #[test]
+    fn vault_is_unknown_without_its_feature() {
+        for id in ["vault", "openbao"] {
+            let kind = open(Config::new(json!({ "provider": id })))
+                .err()
+                .and_then(|e| e.kind());
+            assert_eq!(kind, Some(Kind::UnknownProvider), "{id}");
+        }
     }
 
     // A value given in code is downcast to one type, so a near miss must fail loudly.

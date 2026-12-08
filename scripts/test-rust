@@ -4,4 +4,5 @@ set -eu
 cd "$(dirname "$0")/../rust"
 cargo fmt --check
 cargo clippy --all-targets --all-features --locked -- -D warnings
+cargo clippy --locked --all-targets -- -D warnings
 cargo test --all-features --locked
