@@ -11,7 +11,15 @@
 
 kleidouchos reads secrets through one small interface, whichever store holds them: HashiCorp Vault (and OpenBao, which keeps Vault's API), AWS Secrets Manager, a folder of files, or another store registered as a provider. Your code asks for a secret by name; plain configuration says which store to ask. Moving to another store changes the configuration, not the code.
 
-**Status: design only.** Nothing is built yet. This README is the specification both languages are built from. kleidouchos is released under the MIT licence (`LICENSE`).
+**Status: version 0.1.** Built for TypeScript and Go, with the providers below. This README is the specification both languages follow, and `conformance/` holds the cases they both pass. kleidouchos is released under the MIT licence (`LICENSE`).
+
+## Install
+
+```sh
+bun add kleidouchos          # or: npm install kleidouchos
+go get github.com/native-sherlock/kleidouchos/go
+go get github.com/native-sherlock/kleidouchos/go/aws-secrets-manager   # only for AWS Secrets Manager
+```
 
 ## An example
 
@@ -41,7 +49,7 @@ secret, err := store.Get(ctx, "myapp/db", nil)
 fields, err := secret.Fields()
 ```
 
-Package names and the exact signatures are settled when each language is built; the specification below is what they must keep.
+The specification below is what both languages keep.
 
 ## Specification
 
@@ -101,7 +109,7 @@ The configuration is plain data, a JSON object, so it can come from environment 
 
 TypeScript: ESM only, on Bun 1.4 and newer and on Node 22 and newer; the tests run on both. Go: 1.26 and newer.
 
-## Planned layout
+## Layout
 
 | Path | Holds |
 |---|---|
