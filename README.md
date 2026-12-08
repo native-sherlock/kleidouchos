@@ -4,7 +4,7 @@
 
 kleidouchos reads secrets through one small interface, whichever store holds them: OpenBao or Vault, AWS Secrets Manager, a folder of files, or another store registered as a provider. Your code asks for a secret by name; plain configuration says which store to ask. Moving to another store changes the configuration, not the code.
 
-**Status: design only.** Nothing is built yet. This README is the specification both languages are built from. The repository is private and has no licence yet, so all rights are reserved until one is chosen.
+**Status: design only.** Nothing is built yet. This README is the specification both languages are built from. kleidouchos is released under the MIT licence (`LICENSE`).
 
 ## An example
 
