@@ -4,23 +4,23 @@ Data, not code: both languages read every `*.json` here and run each case agains
 
 A file is `{ "cases": [...] }`. A case has:
 
-| Field        | Meaning                                                                                                                                                                                                                            |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`       | Unique across all files                                                                                                                                                                                                            |
-| `providers`  | Provider ids the case runs against: `vault`, `openbao`, `aws-secrets-manager`, `file`, `memory`                                                                                                                                    |
-| `covers`     | Tags naming the rule of the specification the case checks                                                                                                                                                                          |
-| `config`     | Settings merged over the harness's own for the provider (the provider id, the store's address, the directory), so a case names only what it changes. `null` removes a setting                                                      |
-| `seed`       | Secrets put in the store before the case: name to a string, or `{ "base64": "..." }` for bytes                                                                                                                                     |
-| `store`      | Optional fault the store is put in: `refuses` (answers `denied`-worthy refusals even after a fresh sign-in), `errors` (answers with an error of its own), `down` (cannot be reached), `hangs` (accepts the call and never answers) |
-| `cached`     | Optional `{ "ttlMs": n }`: reads go through `cached(store, ttl)`                                                                                                                                                                   |
-| `expectOpen` | For a case that fails in `open`: `{ "error": kind }`. No `steps` then                                                                                                                                                              |
-| `steps`      | Run in order                                                                                                                                                                                                                       |
+| Field        | Meaning                                                                                                                                                                                                                                                                                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `name`       | Unique across all files                                                                                                                                                                                                                                                                                                                                |
+| `providers`  | What the case runs against: `vault` and `openbao` name the real store (a Vault or an OpenBao in Docker), opened with provider `vault` unless `config` says otherwise; the others are provider ids. A key-value store holds fields only, so a case that compares `bytes` or seeds a value that is not a JSON object lists neither `vault` nor `openbao` |
+| `covers`     | Tags naming the rule of the specification the case checks                                                                                                                                                                                                                                                                                              |
+| `config`     | Settings merged over the harness's own for the provider (the provider id, the store's address, the directory), so a case names only what it changes. The merge is deep: `{ "auth": { "role": null } }` removes `role` and keeps the rest of `auth`. `null` removes a setting at any depth                                                              |
+| `seed`       | Secrets put in the store before the case: name to a string, or `{ "base64": "..." }` for bytes                                                                                                                                                                                                                                                         |
+| `store`      | Optional fault the store is put in: `refuses` (answers `denied`-worthy refusals even after a fresh sign-in), `errors` (answers with an error of its own), `down` (cannot be reached), `hangs` (accepts the call and never answers)                                                                                                                     |
+| `cached`     | Optional `{ "ttlMs": n }`: reads go through `cached(store, ttl)`                                                                                                                                                                                                                                                                                       |
+| `expectOpen` | For a case that fails in `open`: `{ "error": kind }`. No `steps` then                                                                                                                                                                                                                                                                                  |
+| `steps`      | Run in order                                                                                                                                                                                                                                                                                                                                           |
 
 A step is one of:
 
 - `{ "get": name, "fresh"?: true, "signal"?: "cancelled", "concurrent"?: n, "expect": ... }`. `signal: "cancelled"` cancels the caller's context or `AbortSignal` before the read. `concurrent: n` makes `n` reads at once; each must meet `expect`.
 - `{ "set": { name: value } }`: changes the store between reads.
-- `{ "revoke_token": true }`: makes the store refuse the token the provider holds, as if it had expired.
+- `{ "revoke_token": true }`: makes the store refuse the token the provider last sent, as if it had expired.
 
 `expect` is one of:
 
@@ -29,7 +29,9 @@ A step is one of:
 - `{ "error": kind }`: the call fails with that error kind. `fields()` errors are on the step that calls it: `{ "get": name, "expect": { "fieldsError": kind } }`.
 - `{ "stopped": true, "elapsedMs"?: { "min": n, "max": n } }`: the read ended without a secret because it was cancelled or timed out. The specification names no error kind for this, so the harness checks the language's own (`context.Canceled` or `DeadlineExceeded` in Go, an `AbortError` or `TimeoutError` in TypeScript).
 
-Any `expect` may add `signins: n`, the number of sign-ins the store saw since the case began.
+Any `expect` may add `signins: n`, the number of sign-ins the store saw since the case began. Only the `kubernetes` method signs in against the store (the `token` method sends the token as it is), so a case with `signins` uses `kubernetes`.
+
+A harness gives each case its own namespace in the store (a mount, a name prefix or a directory), since AWS Emulator cannot recreate a secret under a name an earlier case deleted.
 
 Every case that expects an error also checks that neither the error's message nor anything logged holds a seeded value or a token; the values here are the marker `SENTINEL-value` and tokens that begin with `SENTINEL-token`. `no-secret-in-errors` cases make this the point of the case.
 

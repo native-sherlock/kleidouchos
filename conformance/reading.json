@@ -2,7 +2,7 @@
   "cases": [
     {
       "name": "bytes returns the value as stored",
-      "providers": ["vault", "aws-secrets-manager", "file", "memory"],
+      "providers": ["aws-secrets-manager", "file", "memory"],
       "covers": ["bytes"],
       "seed": { "myapp/text": "SENTINEL-value plain text" },
       "steps": [
@@ -96,14 +96,20 @@
       ]
     },
     {
-      "name": "no cache by default: a changed value is seen at once",
+      "name": "no cache by default: a changed field is seen at once",
       "providers": ["vault", "aws-secrets-manager", "file", "memory"],
       "covers": ["no-cache"],
-      "seed": { "myapp/text": "SENTINEL-value one" },
+      "seed": { "myapp/db": "{\"v\":\"SENTINEL-value one\"}" },
       "steps": [
-        { "get": "myapp/text", "expect": { "bytes": "SENTINEL-value one" } },
-        { "set": { "myapp/text": "SENTINEL-value two" } },
-        { "get": "myapp/text", "expect": { "bytes": "SENTINEL-value two" } }
+        {
+          "get": "myapp/db",
+          "expect": { "fields": { "v": "SENTINEL-value one" } }
+        },
+        { "set": { "myapp/db": "{\"v\":\"SENTINEL-value two\"}" } },
+        {
+          "get": "myapp/db",
+          "expect": { "fields": { "v": "SENTINEL-value two" } }
+        }
       ]
     }
   ]
