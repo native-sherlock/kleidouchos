@@ -1,0 +1,104 @@
+# kleidouchos
+
+*Kleidouchos* (κλειδοῦχος, "key-holder") is Hecate's epithet as the keeper of keys.
+
+kleidouchos reads secrets through one small interface, whichever store holds them: OpenBao or Vault, AWS Secrets Manager, a folder of files, or a store you add yourself. Your code asks for a secret by name; plain configuration says which store to ask. Moving to another store changes the configuration, not the code.
+
+**Status: design only.** Nothing is built yet. This README is the specification both languages are built from. The repository is private and has no licence yet, so all rights are reserved until one is chosen.
+
+## An example
+
+An app reads its database login, `myapp/db`, from OpenBao, signing in with its Kubernetes service account. The target API, in TypeScript:
+
+```ts
+import { open } from "kleidouchos";
+import "kleidouchos/openbao"; // registers the provider "openbao"
+
+const store = open({
+  provider: "openbao",
+  address: "https://openbao.example:8200",
+  mount: "secret",
+  auth: { method: "kubernetes", role: "myapp", tokenFile: "/var/run/secrets/openbao/token" },
+});
+
+const { username, password } = (await store.get("myapp/db")).fields();
+```
+
+On AWS the same app changes only the configuration, to `{ provider: "aws-secrets-manager", region: "eu-west-1" }`, and `store.get("myapp/db")` reads the secret named `myapp/db` there. In development it can be `{ provider: "file", dir: "./secrets" }`, which reads `./secrets/myapp/db`.
+
+In Go:
+
+```go
+store, err := kleidouchos.Open(ctx, kleidouchos.Config{"provider": "openbao", "address": "https://openbao.example:8200", ...})
+secret, err := store.Get(ctx, "myapp/db", nil)
+fields, err := secret.Fields()
+```
+
+Package names and the exact signatures are settled when each language is built; the specification below is what they must keep.
+
+## Specification
+
+Both languages follow this section, and one set of conformance cases tests them both.
+
+### Reading
+
+`get(name, options) → Secret`, where `options.fresh` skips any cache, so a caller whose login has just failed reads the current value.
+
+A `Secret` gives:
+
+- `bytes()`: the value as stored.
+- `fields()`: the value as a map of strings. On OpenBao, the key-value store's own fields; elsewhere, the value parsed as a JSON object. A value that is not an object is an error, not an empty map.
+
+kleidouchos only reads. Writing, deleting and listing are out of version 1.
+
+### Errors
+
+Every error is one of these kinds, so a caller can tell them apart without reading messages:
+
+| Kind | When |
+|---|---|
+| `not_found` | The store has no secret by that name, or the name is not one the store accepts |
+| `denied` | The store refused the caller, after one fresh sign-in |
+| `unavailable` | The store could not be reached, or answered with an error of its own |
+| `unknown_provider` | The configuration names a provider that is not registered |
+| `invalid_config` | The configuration is missing a setting or has a wrong one |
+
+No error, log line or message ever holds a secret's value or a token.
+
+### Configuration
+
+The configuration is plain data, a JSON object, so it can come from anywhere: environment variables, a file, or a document another service hands out. `provider` picks the provider; the other settings are the provider's own.
+
+`register(id, factory)` adds a provider, so anyone can support another store without changing kleidouchos.
+
+### Providers in version 1
+
+| `provider` | Settings | Signing in | Where `name` is read |
+|---|---|---|---|
+| `openbao` (Vault too: OpenBao keeps Vault's API) | `address`; `mount`, default `secret` | `auth.method` `kubernetes`, with `role`, `tokenFile` and `path` (default `kubernetes`); or `token`, with `tokenFile`. A token the store refuses as expired leads to one fresh sign-in; concurrent reads share one sign-in | `GET <address>/v1/<mount>/data/<name>`, the key-value store version 2 |
+| `aws-secrets-manager` | `region` | AWS's default credential chain: EKS Pod Identity, IRSA, environment, instance role | `GetSecretValue` with `SecretId` `name`; `SecretString` or `SecretBinary` as `bytes()` |
+| `file` | `dir`; in code, an optional `fileFor(name)` | none | `<dir>/<fileFor(name)>`, by default `<dir>/<name>`. A name or a mapped path that leads outside `dir`, for example with `..`, is refused as `not_found`. Read afresh on every call, so a mounted Kubernetes Secret's updates are seen |
+| `memory` | in code, a map of names to values | none | The map. For tests |
+
+`fileFor` exists because a store's layout does not always match the names: a Kubernetes Secret's keys cannot contain `/`, so an app that mounts one maps `myapp/db` to a file such as `myapp.db`.
+
+### Rules for every provider
+
+- Each provider is its own package (npm) or module (Go), so using OpenBao never pulls in AWS's SDK.
+- No cache by default. A caching wrapper, `cached(store, ttl)`, is optional, and `fresh` always passes through it.
+- The HTTP client (Go) or `fetch` (TypeScript) can be supplied, for a private certificate authority or a proxy.
+- A provider passes the conformance cases before it is released. OpenBao is tested against a real OpenBao in Docker, AWS Secrets Manager against LocalStack.
+
+## Planned layout
+
+| Path | Holds |
+|---|---|
+| `go/` | The Go module `github.com/native-sherlock/kleidouchos/go`, with AWS Secrets Manager as a module of its own |
+| `ts/` | The TypeScript packages: the core and one per provider |
+| `conformance/` | The cases both languages run, as data |
+
+## Not in version 1
+
+- Writing, deleting and listing secrets.
+- GCP Secret Manager and Azure Key Vault: each is added when someone needs it, through `register` first.
+- Rotation, and watching a secret for changes.
