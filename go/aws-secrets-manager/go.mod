@@ -7,7 +7,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.33.27
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.51.3
 	github.com/aws/smithy-go v1.28.13
-	github.com/native-sherlock/kleidouchos/go v0.1.0
+	github.com/native-sherlock/kleidouchos/go v0.2.0
 )
 
 require (
