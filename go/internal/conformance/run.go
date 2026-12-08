@@ -33,6 +33,10 @@ type Fixture interface {
 	Signins() int
 }
 
+// Qualifier is a Fixture whose store keeps names apart per case: the harness
+// asks it for the name to read, while the case's own name stays in the data.
+type Qualifier interface{ Qualify(name string) string }
+
 // NewFixture sets up a fixture for c, with c's seeds, and registers its own cleanup on t.
 type NewFixture func(t *testing.T, c *Case) (Fixture, error)
 
@@ -99,7 +103,7 @@ func runCase(t *testing.T, c *Case, fx Fixture) {
 			n := max(s.Concurrent, 1)
 			var wg sync.WaitGroup
 			for range n {
-				wg.Go(func() { runGet(t, i, store, s) })
+				wg.Go(func() { runGet(t, i, store, s, fx) })
 			}
 			wg.Wait()
 		}
@@ -114,14 +118,18 @@ func runCase(t *testing.T, c *Case, fx Fixture) {
 	}
 }
 
-func runGet(t *testing.T, i int, store kleidouchos.Store, s Step) {
+func runGet(t *testing.T, i int, store kleidouchos.Store, s Step, fx Fixture) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if s.Signal == "cancelled" {
 		cancel()
 	}
 	start := time.Now()
-	sec, err := store.Get(ctx, *s.Get, &kleidouchos.GetOptions{Fresh: s.Fresh})
+	name := *s.Get
+	if q, ok := fx.(Qualifier); ok {
+		name = q.Qualify(name)
+	}
+	sec, err := store.Get(ctx, name, &kleidouchos.GetOptions{Fresh: s.Fresh})
 	elapsed := time.Since(start)
 	e := s.Expect
 	if err != nil {

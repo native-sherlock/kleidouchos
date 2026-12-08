@@ -1,5 +1,49 @@
 #!/bin/sh
-# Go: format, vet and tests. Owned by the Go work.
+# Go: format, vet and tests, both modules. The vault and openbao cases start
+# their own containers (see go/vault_conformance_test.go); AWS Emulator is
+# started here and reached through the SDK's own settings, with telemetry off
+# and no real AWS credentials in the environment.
 set -eu
-cd "$(dirname "$0")/../go"
-gofmt -l . | (! grep .) && go vet ./... && go test ./...
+here="$(cd "$(dirname "$0")/.." && pwd)"
+tmp="$(mktemp -d)"
+name="kleidouchos-go-aws-$$"
+cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$tmp"; }
+trap cleanup EXIT
+
+# AWS ships no image: build one from its package, as its Docker guide says.
+if ! docker image inspect kleidouchos-go-aws-emulator >/dev/null 2>&1; then
+	cat >"$tmp/Dockerfile" <<'D'
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023-minimal
+ADD https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/latest/aws-emulator-x86_64.rpm /tmp/aws-emulator.rpm
+RUN rpm -i /tmp/aws-emulator.rpm && rm /tmp/aws-emulator.rpm \
+ && mkdir -p /home/emulator && chown 1000 /home/emulator
+USER 1000
+ENV HOME=/home/emulator EMULATOR_BIND_ADDRESS=0.0.0.0
+ENTRYPOINT ["aws-emulator"]
+D
+	docker build -q -t kleidouchos-go-aws-emulator "$tmp" >/dev/null
+fi
+
+port="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"
+mkdir "$tmp/emulator"
+docker run -d --rm --name "$name" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:$port" \
+	-v "$tmp/emulator:/home/emulator/.aws/emulator" \
+	kleidouchos-go-aws-emulator -p "$port" --telemetry off >/dev/null
+files="$tmp/emulator/$port"
+i=0
+until curl -fs --cacert "$files/ca.pem" "https://127.0.0.1:$port/__admin/health" >/dev/null 2>&1; do
+	i=$((i + 1))
+	[ "$i" -lt 100 ] || { echo "AWS Emulator did not come up" >&2; exit 1; }
+	sleep 0.2
+done
+export AWS_ENDPOINT_URL="https://127.0.0.1:$port"
+export AWS_SHARED_CREDENTIALS_FILE="$files/emulator_credentials"
+export AWS_CA_BUNDLE="$files/ca.pem"
+export AWS_REGION=us-east-1
+
+for m in "$here/go" "$here/go/aws-secrets-manager"; do
+	cd "$m"
+	gofmt -l . | (! grep .)
+	go vet ./...
+	go test -race ./...
+done

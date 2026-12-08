@@ -1,0 +1,8 @@
+go 1.26
+
+use (
+	.
+	./aws-secrets-manager
+)
+
+replace github.com/native-sherlock/kleidouchos/go v0.0.0 => ./
