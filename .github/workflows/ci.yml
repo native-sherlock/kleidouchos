@@ -15,4 +15,5 @@ jobs:
           cache-dependency-path: go/aws-secrets-manager/go.sum
       - uses: dtolnay/rust-toolchain@master
         with: { toolchain: "1.100", components: "clippy, rustfmt" }
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: scripts/test-all

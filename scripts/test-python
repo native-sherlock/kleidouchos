@@ -1,0 +1,9 @@
+#!/bin/sh
+# Python: lint, format, strict types and tests, on the Python python/.python-version names.
+set -eu
+cd "$(dirname "$0")/../python"
+uv run --locked ruff check
+uv run --locked ruff format --check
+uv run --locked mypy src
+# shortcut: pytest exits 5 when it collects no test; accepted until P1 adds the first, then drop "|| ...".
+uv run --locked pytest || [ $? -eq 5 ]

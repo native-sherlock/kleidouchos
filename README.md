@@ -106,10 +106,10 @@ Every error is one of `not_found`, `denied`, `unavailable`, `invalid_value`, `un
 
 ## Development
 
-Needs Bun 1.4 or newer, Node 22 or newer, Go 1.26 or newer, Rust 1.100 or newer, and Docker, with `curl` and `openssl`. The tests run each provider against its real store: Vault and OpenBao, and AWS Emulator.
+Needs Bun 1.4 or newer, Node 22 or newer, Go 1.26 or newer, Rust 1.100 or newer, uv (which fetches Python 3.15), and Docker, with `curl` and `openssl`. The tests run each provider against its real store: Vault and OpenBao, and AWS Emulator.
 
 ```sh
-scripts/test-all     # lint, then every language: TypeScript on Bun and on Node, Go and Rust
+scripts/test-all     # lint, then every language: TypeScript on Bun and on Node, Go, Rust and Python
 ```
 
 A change to behaviour starts with a conformance case or a failing test. See [AGENTS.md](AGENTS.md) for how work is done here.
