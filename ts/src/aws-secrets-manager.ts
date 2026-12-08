@@ -16,7 +16,6 @@ const refused = new Set([
   "InvalidSignatureException",
   "ExpiredTokenException",
   "InvalidClientTokenId",
-  "CredentialsProviderError",
 ]);
 
 /**
@@ -40,9 +39,11 @@ register("aws-secrets-manager", (config: Config) => {
             abortSignal: signal,
           },
         );
-        const bytes =
-          out.SecretBinary ?? new TextEncoder().encode(out.SecretString ?? "");
-        return new Secret(bytes);
+        return new Secret(
+          out.SecretString === undefined
+            ? (out.SecretBinary ?? new Uint8Array())
+            : new TextEncoder().encode(out.SecretString),
+        );
       } catch (err) {
         if (signal.aborted) throw signal.reason;
         const code = (err as Error).name;

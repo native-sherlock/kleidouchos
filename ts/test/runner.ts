@@ -55,8 +55,6 @@ export type Fixture = {
   revokeToken?(): Promise<void>;
   remove?(name: string): Promise<void>;
   signins?(): number;
-  /** Whether `bytes` of `name` can be compared as seeded. Defaults to true. */
-  bytesAsSeeded?(name: string): boolean;
   close(): Promise<void>;
 };
 
@@ -164,10 +162,7 @@ async function run(c: Case, fx: Fixture, logs: string[]) {
             const want = bytesOf(
               expect.bytes ?? { base64: expect.base64 as string },
             );
-            if (fx.bytesAsSeeded?.(name) === false)
-              assert.equal(secret.fields().value, expect.bytes);
-            else
-              assert.deepEqual(Buffer.from(secret.bytes()), Buffer.from(want));
+            assert.deepEqual(Buffer.from(secret.bytes()), Buffer.from(want));
           }
           if (expect.fields) assert.deepEqual(secret.fields(), expect.fields);
           if (expect.fieldsError) {

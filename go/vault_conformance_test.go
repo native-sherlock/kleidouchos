@@ -159,7 +159,7 @@ func newVaultFixture(which string) conformance.NewFixture {
 		d.start(t, which)
 		f := &vaultFixture{t: t, d: d, c: c, mount: "secret", base: reviews.Load()}
 		if m, ok := c.Config["mount"].(string); ok {
-			f.mount = m
+			f.mount = strings.Trim(m, "/") // as the provider does
 		}
 		f.tokenFile = filepath.Join(t.TempDir(), "token")
 		for n, v := range c.Seed {
@@ -224,12 +224,8 @@ func (f *vaultFixture) Prepare(cfg kleidouchos.Config) error {
 func (f *vaultFixture) Set(name string, v []byte) error {
 	var obj map[string]any
 	if json.Unmarshal(v, &obj) != nil || obj == nil {
-		// A key-value store holds fields, so a value that is not an object has no
-		// "value as stored" to compare; a case that does not compare bytes gets {"value": ...}.
-		if f.needsRaw() {
-			return fmt.Errorf("%w: the key-value store holds objects only", conformance.ErrSkip)
-		}
-		obj = map[string]any{"value": string(v)}
+		// A key-value store holds fields only, so such a case should not list vault or openbao.
+		return fmt.Errorf("seed %s: the key-value store holds JSON objects only", name)
 	}
 	s, b, err := f.d.api("POST", f.mount+"/data/"+name, map[string]any{"data": obj})
 	if err != nil || s >= 300 {
@@ -237,16 +233,6 @@ func (f *vaultFixture) Set(name string, v []byte) error {
 	}
 	f.seeded = append(f.seeded, name)
 	return nil
-}
-
-// needsRaw tells whether the case compares bytes, which a key-value store cannot give back as stored.
-func (f *vaultFixture) needsRaw() bool {
-	for _, s := range f.c.Steps {
-		if s.Expect.Bytes != nil || s.Expect.Base64 != nil {
-			return true
-		}
-	}
-	return false
 }
 
 func (f *vaultFixture) RevokeToken() error {

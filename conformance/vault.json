@@ -81,6 +81,16 @@
       ]
     },
     {
+      "name": "vault drops a slash at either end of mount",
+      "providers": ["vault", "openbao"],
+      "covers": ["vault:mount", "vault:mount-segments"],
+      "config": { "mount": "/kv/" },
+      "seed": { "myapp/db": "{\"username\":\"app\"}" },
+      "steps": [
+        { "get": "myapp/db", "expect": { "fields": { "username": "app" } } }
+      ]
+    },
+    {
       "name": "vault fields on a secret with a non-string field is invalid_value",
       "providers": ["vault", "openbao"],
       "covers": ["fields:non-string-field", "error:invalid_value"],

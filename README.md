@@ -91,7 +91,7 @@ The configuration is plain data (a JSON object), so it can come from environment
 | `vault` (also `openbao`) | HashiCorp Vault and OpenBao, key-value store version 2 | `address`, `mount`, `auth` (`kubernetes` or `token`) |
 | `aws-secrets-manager` | AWS Secrets Manager | `region`; credentials from the AWS SDK's own chain |
 | `file` | One file per secret under a directory | `dir` |
-| `memory` | A map in the process, for tests | the map, in code |
+| `memory` | A map in the process, for tests | `values`, the map, in code |
 
 Each provider's settings, sign-in and behaviour are in the [specification](docs/specification.md#providers). Your own store is added with `register(id, factory)`.
 

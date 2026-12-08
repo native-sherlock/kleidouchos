@@ -2,14 +2,15 @@
 //! which keeps Vault's API, read from the key-value store version 2 at
 //! `GET <address>/v1/<mount>/data/<name>`.
 //!
-//! Settings: `address`, an http or https URL; `mount`, by default `secret`; and
+//! Settings: `address`, an http or https URL with no query or fragment; `mount`, by
+//! default `secret`, with no empty, `.` or `..` part; and
 //! `auth`, whose `method` is `kubernetes`, with `role`, `tokenFile` (the service
 //! account's token) and `path` (by default `kubernetes`), or `token`, with
 //! `tokenFile` (the store's token). In code, `httpClient`, an [`HttpClient`], for a
 //! private certificate authority or a proxy.
 //!
 //! A token the store refuses leads to one fresh sign-in, which concurrent reads
-//! share.
+//! share, each within its own limit.
 
 use std::path::PathBuf;
 
@@ -31,12 +32,20 @@ pub(crate) fn from_config(config: &Config) -> Result<Box<dyn Store>, Error> {
         .string("address")?
         .and_then(|address| Url::parse(address).ok())
         .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
-        .ok_or_else(|| bad(r#"setting "address" must be an http or https URL"#))?;
+        .filter(|url| url.query().is_none() && url.fragment().is_none())
+        .ok_or_else(|| {
+            bad(r#"setting "address" must be an http or https URL with no query or fragment"#)
+        })?;
     let mount = config
         .string("mount")?
         .unwrap_or_default()
         .trim_matches('/');
     let mount = if mount.is_empty() { "secret" } else { mount };
+    if mount.split('/').any(|s| matches!(s, "" | "." | "..")) {
+        return Err(bad(
+            r#"setting "mount" must have no empty, "." or ".." part"#,
+        ));
+    }
     let auth = match config.get("auth") {
         Some(auth) if !auth.is_object() && !auth.is_null() => {
             return Err(bad(r#"setting "auth" must be an object"#));

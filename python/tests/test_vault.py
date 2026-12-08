@@ -124,6 +124,36 @@ def test_a_read_cancelled_mid_sign_in_leaves_the_next_reads_working(
     asyncio.run(main())
 
 
+def test_a_read_that_stops_while_it_waits_for_a_sign_in_keeps_its_own_limit(
+    tmp_path: Path,
+) -> None:
+    signins = 0
+
+    async def main() -> None:
+        answered = asyncio.Event()
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal signins
+            if answer := signed_in(request):
+                signins += 1
+                await answered.wait()
+                return answer
+            return httpx.Response(200, json={"data": {"data": {"username": "app"}}})
+
+        store = kleidouchos.open(config(tmp_path, handler))
+        signing_in = asyncio.create_task(store.get("myapp/db"))
+        while signins == 0:
+            await asyncio.sleep(0.01)
+        # This read waits for that sign-in, and its own limit stops it.
+        with pytest.raises(TimeoutError):
+            await store.get("myapp/db", timeout=0.05)
+        answered.set()
+        assert (await signing_in).fields() == {"username": "app"}
+        assert signins == 1
+
+    asyncio.run(main())
+
+
 @pytest.mark.parametrize("method", ["token", "kubernetes"])
 def test_an_unreachable_stores_error_carries_no_token(
     tmp_path: Path, method: str

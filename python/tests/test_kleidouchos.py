@@ -63,6 +63,16 @@ def test_a_read_gives_up_after_10_seconds_by_default() -> None:
     asyncio.run(main(), loop_factory=_Clock)
 
 
+def test_registering_a_built_in_again_replaces_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Puts the built-in back after the test.
+    monkeypatch.setitem(kleidouchos._providers, "file", kleidouchos._providers["file"])
+    kleidouchos.register("file", lambda config: _Hangs())
+    with pytest.raises(TimeoutError):
+        asyncio.run(kleidouchos.open({"provider": "file"}).get("x", timeout=0.01))
+
+
 def test_a_secrets_repr_shows_no_value() -> None:
     secret = Secret(b"SENTINEL-value")
     assert "SENTINEL" not in f"{secret} {secret!r}"

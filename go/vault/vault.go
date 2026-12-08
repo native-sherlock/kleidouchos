@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync"
 
 	kleidouchos "github.com/native-sherlock/kleidouchos/go"
 )
@@ -27,13 +26,14 @@ type store struct {
 	loginPath string
 	client    *http.Client
 
-	// mu guards the token and its generation. A read whose token was refused asks
-	// refresh with the generation it used, so concurrent reads share one sign-in.
-	// shortcut: a sign-in runs under the first caller's context, so another caller
-	// waits on it without a deadline of its own; upgrade if sign-ins get slow.
-	mu    sync.Mutex
-	token string
-	gen   int
+	// signingIn, a lock a read can stop waiting for, guards the token and its
+	// generation. A read whose token was refused asks refresh with the generation
+	// it used, so concurrent reads share one sign-in. A sign-in runs under the
+	// context of the read that holds the lock; if that read stops, the next
+	// waiting read finds no new token and signs in under its own.
+	signingIn chan struct{}
+	token     string
+	gen       int
 }
 
 func newStore(cfg kleidouchos.Config) (*store, error) {
@@ -45,8 +45,9 @@ func newStore(cfg kleidouchos.Config) (*store, error) {
 		return nil, err
 	}
 	base, perr := url.Parse(address)
-	if address == "" || perr != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" {
-		return nil, bad(`setting "address" must be an http or https URL`)
+	if address == "" || perr != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" ||
+		strings.ContainsAny(address, "?#") { // a query or a fragment, even an empty one
+		return nil, bad(`setting "address" must be an http or https URL with no query or fragment`)
 	}
 	mount, err := cfg.String("mount")
 	if err != nil {
@@ -55,14 +56,22 @@ func newStore(cfg kleidouchos.Config) (*store, error) {
 	if mount = strings.Trim(mount, "/"); mount == "" {
 		mount = "secret"
 	}
+	// JoinPath cleans the URL's path, so an empty or dot part would read another mount.
+	for seg := range strings.SplitSeq(mount, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return nil, bad(`setting "mount" must have no empty, "." or ".." part`)
+		}
+	}
 	auth, err := cfg.Map("auth")
 	if err != nil {
 		return nil, err
 	}
 	str := func(k string) (string, error) { return kleidouchos.Config(auth).String(k) }
-	s := &store{base: base, mount: mount, client: http.DefaultClient}
-	if c, ok := cfg["httpClient"].(*http.Client); ok {
-		s.client = c
+	s := &store{base: base, mount: mount, client: http.DefaultClient, signingIn: make(chan struct{}, 1)}
+	if v, ok := cfg["httpClient"]; ok && v != nil {
+		if s.client, ok = v.(*http.Client); !ok || s.client == nil {
+			return nil, bad(`setting "httpClient" must be an *http.Client`)
+		}
 	}
 	if s.method, err = str("method"); err != nil {
 		return nil, err
@@ -167,9 +176,23 @@ func (s *store) do(ctx context.Context, method, target, token string, payload []
 	return 0, nil, kleidouchos.Errorf(kleidouchos.Unavailable, err, "the store could not be reached")
 }
 
+// lock takes signingIn, or gives up when ctx ends.
+func (s *store) lock(ctx context.Context) error {
+	select {
+	case s.signingIn <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *store) unlock() { <-s.signingIn }
+
 func (s *store) current(ctx context.Context) (string, int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if err := s.lock(ctx); err != nil {
+		return "", 0, err
+	}
+	defer s.unlock()
 	if s.token == "" {
 		return s.signIn(ctx)
 	}
@@ -178,15 +201,17 @@ func (s *store) current(ctx context.Context) (string, int, error) {
 
 // refresh signs in again unless another read already did since generation stale.
 func (s *store) refresh(ctx context.Context, stale int) (string, int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if err := s.lock(ctx); err != nil {
+		return "", 0, err
+	}
+	defer s.unlock()
 	if s.gen != stale && s.token != "" {
 		return s.token, s.gen, nil
 	}
 	return s.signIn(ctx)
 }
 
-// signIn is called with mu held.
+// signIn is called with signingIn held.
 func (s *store) signIn(ctx context.Context) (string, int, error) {
 	file, err := os.ReadFile(s.tokenFile)
 	if err != nil {

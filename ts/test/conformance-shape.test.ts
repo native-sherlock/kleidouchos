@@ -35,6 +35,13 @@ const required = [
   "aws:deleted",
   "caller-limit",
   "cancel-only-signal",
+  "vault:address",
+  "vault:mount-segments",
+  "file:missing-dir",
+  "memory:values-optional",
+  "open:empty-name",
+  "name:nul",
+  "fields:invalid-utf8",
 ];
 
 test("each case has a name, providers and tags", () => {

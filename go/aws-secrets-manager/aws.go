@@ -76,7 +76,11 @@ func init() {
 		if region != "" {
 			opts = append(opts, config.WithRegion(region))
 		}
-		if c, ok := cfg["httpClient"].(*http.Client); ok {
+		if v, ok := cfg["httpClient"]; ok && v != nil {
+			c, ok := v.(*http.Client)
+			if !ok || c == nil {
+				return nil, kleidouchos.Errorf(kleidouchos.InvalidConfig, nil, `setting "httpClient" must be an *http.Client`)
+			}
 			opts = append(opts, config.WithHTTPClient(c))
 		}
 		awsCfg, err := config.LoadDefaultConfig(ctx, opts...)

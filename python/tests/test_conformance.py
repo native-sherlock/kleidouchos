@@ -378,7 +378,7 @@ class VaultFixture:
 
     def __init__(self, address: str, case: Case, tmp: Path) -> None:
         self.address = address
-        self.mount = case.get("config", {}).get("mount", "secret")
+        self.mount = case.get("config", {}).get("mount", "secret").strip("/")
         self.seeded: list[str] = []
         self.base = Reviewer.reviews
         self.hangs: socket.socket | None = None
@@ -408,13 +408,9 @@ class VaultFixture:
 
     def set(self, values: dict[str, Value]) -> None:
         for name, value in values.items():
-            text = as_bytes(value).decode()
-            try:
-                data = json.loads(text)
-            except ValueError:
-                data = None
-            # A key-value store holds fields, so a value that is not an object is stored as {"value": ...}.
-            fields = data if isinstance(data, dict) else {"value": text}
+            # A key-value store holds fields only, so a case that seeds anything else lists no vault.
+            fields = json.loads(as_bytes(value))
+            assert isinstance(fields, dict), f"the seed of {name} is not a JSON object"
             api(self.address, "POST", f"{self.mount}/data/{name}", {"data": fields})
             self.seeded.append(name)
 

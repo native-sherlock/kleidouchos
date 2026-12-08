@@ -120,6 +120,10 @@
       "steps": [
         { "get": "myapp/bom", "expect": { "fieldsError": "invalid_value" } }
       ]
-    }
+    },
+    {"name": "memory without values is an empty store", "providers": ["memory"], "covers": ["memory:values-optional", "error:not_found"], "config": {"values": null}, "steps": [{"get": "myapp/db", "expect": {"error": "not_found"}}]},
+    {"name": "an empty name is not_found even where the store holds one", "providers": ["memory"], "covers": ["open:empty-name", "error:not_found"], "seed": {"": "SENTINEL-value"}, "steps": [{"get": "", "expect": {"error": "not_found"}}]},
+    {"name": "a name with a NUL byte is not_found", "providers": ["file", "memory"], "covers": ["name:nul", "error:not_found"], "seed": {"myapp/db": "SENTINEL-value"}, "steps": [{"get": "myapp/db\u0000", "expect": {"error": "not_found"}}]},
+    {"name": "fields on text that is not valid UTF-8 is invalid_value", "providers": ["aws-secrets-manager", "file", "memory"], "covers": ["fields:invalid-utf8", "error:invalid_value", "no-secret-in-errors"], "seed": {"myapp/db": {"base64": "eyJwYXNzd29yZCI6IlNFTlRJTkVMLXZhbHVlIP8ifQ=="}}, "steps": [{"get": "myapp/db", "expect": {"fieldsError": "invalid_value"}}]}
   ]
 }

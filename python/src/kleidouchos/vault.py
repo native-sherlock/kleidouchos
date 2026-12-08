@@ -1,6 +1,7 @@
 """The ``vault`` provider, also registered as ``openbao``: HashiCorp Vault, and OpenBao, which keeps Vault's API.
 
-Config: ``address``; ``mount``, default ``secret``; ``auth``, whose ``method`` is ``kubernetes``, with
+Config: ``address``, an http or https URL with no query or fragment; ``mount``, default ``secret``,
+with no empty, ``.`` or ``..`` part; ``auth``, whose ``method`` is ``kubernetes``, with
 ``role``, ``tokenFile`` and ``path`` (default ``kubernetes``), or ``token``, with ``tokenFile``; and in
 code an optional ``httpClient``, an ``httpx.AsyncClient``. A name is read from
 ``<address>/v1/<mount>/data/<name>``, the key-value store version 2. A token the store refuses leads to
@@ -182,9 +183,12 @@ def _open(config: Config) -> _Vault:
         ok = url.scheme in ("http", "https") and bool(url.hostname)
     except ValueError:
         ok = False
-    if not ok:
-        raise bad("address must be an http or https URL")
+    # A query or fragment, even an empty one, would swallow the path each read appends.
+    if not ok or "?" in address or "#" in address:
+        raise bad("address must be an http or https URL with no query or fragment")
     mount = _text(config, "mount").strip("/") or "secret"
+    if any(s in ("", ".", "..") for s in mount.split("/")):
+        raise bad("mount must have no empty, . or .. part")
     auth = config.get("auth")
     if auth is None:
         auth = {}

@@ -8,16 +8,22 @@ import {
 } from "./index.ts";
 
 const text = (v: unknown) => typeof v === "string" && v !== "";
+// An empty, `.` or `..` part would climb out of its place once fetch normalises the URL.
+const climbs = (path: string) =>
+  path.split("/").some((s) => s === "" || s === "." || s === "..");
 
 /**
- * Vault and OpenBao, which keeps Vault's API. Config: `address`, `mount` (default `secret`),
- * `auth` (`kubernetes` with `role`, `tokenFile`, `path`; or `token` with `tokenFile`), and in
- * code an optional `fetch`. A token the store refuses leads to one fresh sign-in; concurrent
- * reads share it.
+ * Vault and OpenBao, which keeps Vault's API. Config: `address`, `mount` (default `secret`; a `/`
+ * at either end is dropped), `auth` (`kubernetes` with `role`, `tokenFile`, `path`; or `token`
+ * with `tokenFile`), and in code an optional `fetch`. A token the store refuses leads to one
+ * fresh sign-in; concurrent reads share it, and each keeps its own signal and limit.
  */
 const vault: Factory = (config: Config) => {
   const { address, mount: given, auth, fetch: send = fetch } = config;
-  const mount = given === "" ? "secret" : (given ?? "secret");
+  const mount =
+    typeof given === "string"
+      ? given.replace(/^\/+|\/+$/g, "") || "secret"
+      : (given ?? "secret");
   const bad = (what: string) =>
     new KleidouchosError("invalid_config", `vault: ${what}`);
   if (!text(address)) throw bad("address is missing");
@@ -29,7 +35,12 @@ const vault: Factory = (config: Config) => {
   }
   if (base.protocol !== "http:" && base.protocol !== "https:")
     throw bad("address must be an http or https URL");
+  // `search` and `hash` are empty for a bare `?` or `#`, which `href` keeps.
+  if (/[?#]/.test(base.href))
+    throw bad("address must have no query or fragment");
   if (!text(mount)) throw bad("mount must be text");
+  if (climbs(mount as string))
+    throw bad("mount must have no empty, . or .. part");
   if (typeof auth !== "object" || auth === null) throw bad("auth is missing");
   const {
     method,
@@ -89,23 +100,38 @@ const vault: Factory = (config: Config) => {
   }
 
   let token: string | undefined;
-  let signingIn: Promise<string> | undefined;
+  let signingIn: { signal: AbortSignal; done: Promise<string> } | undefined;
   // `stale` is the token the caller was refused: one that has since been replaced is not signed in for again.
-  function session(
+  async function session(
     stale: string | undefined,
     signal: AbortSignal,
   ): Promise<string> {
-    if (token !== undefined && token !== stale) return Promise.resolve(token);
-    // shortcut: the shared sign-in runs under its first caller's signal, so if that caller cancels, the others fail and retry on their next read.
-    signingIn ??= signIn(signal)
-      .then((t) => {
-        token = t;
-        return t;
-      })
-      .finally(() => {
-        signingIn = undefined;
-      });
-    return signingIn;
+    for (;;) {
+      if (token !== undefined && token !== stale) return token;
+      signingIn ??= {
+        signal,
+        done: signIn(signal)
+          .then((t) => {
+            token = t;
+            return t;
+          })
+          .finally(() => {
+            signingIn = undefined;
+          }),
+      };
+      const shared = signingIn;
+      try {
+        return await shared.done;
+      } catch (err) {
+        // The read signing in stopped, not the store: a waiter still running signs in in its place.
+        if (
+          shared.signal === signal ||
+          signal.aborted ||
+          !shared.signal.aborted
+        )
+          throw err;
+      }
+    }
   }
 
   const read = (t: string, name: string, signal: AbortSignal) =>
@@ -119,8 +145,7 @@ const vault: Factory = (config: Config) => {
 
   return {
     async get(name, { signal }) {
-      // A dot or empty segment would let the name climb out of the mount once fetch normalises the URL.
-      if (name.split("/").some((s) => s === "" || s === "." || s === ".."))
+      if (climbs(name))
         throw new KleidouchosError("not_found", "no secret has that name");
       const first = await session(undefined, signal);
       let res = await read(first, name, signal);

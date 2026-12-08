@@ -30,9 +30,10 @@ func (s *store) Get(_ context.Context, name string, _ *kleidouchos.GetOptions) (
 	if s.fileFor != nil {
 		file = s.fileFor(name)
 	}
-	// A path that leads outside dir is refused by name, before any file is touched.
+	// A path that leads outside dir, or that no file can have, is refused by name,
+	// before any file is touched.
 	file = path.Clean(file)
-	if name == "" || file == "." || file == ".." || strings.HasPrefix(file, "../") || path.IsAbs(file) {
+	if name == "" || file == "." || file == ".." || strings.HasPrefix(file, "../") || path.IsAbs(file) || strings.ContainsRune(file, 0) {
 		return nil, notFound
 	}
 	// os.Root also refuses a symlink that leads outside dir.

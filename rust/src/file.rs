@@ -12,7 +12,8 @@ pub type FileFor = Arc<dyn Fn(&str) -> String + Send + Sync>;
 /// A store that reads `<dir>/<file_for(name)>`, or `<dir>/<name>` without
 /// `file_for`. Every read is afresh, so a mounted Kubernetes Secret's updates are
 /// seen. A name, or a mapped path, that leads outside `dir`, symlinks included,
-/// is `not_found`.
+/// or that holds a NUL byte, is `not_found`. A `dir` that does not exist is
+/// `unavailable`.
 pub fn new(dir: impl Into<PathBuf>, file_for: Option<FileFor>) -> Box<dyn Store> {
     Box::new(File {
         dir: dir.into(),
@@ -75,8 +76,12 @@ impl Store for File {
 }
 
 /// `file` cleaned of `.` and `..` by name alone, as a path beneath the directory;
-/// None when it is absolute, leads outside, or is the directory itself.
+/// None when it is absolute, leads outside, is the directory itself, or holds a NUL
+/// byte, which no path can.
 fn beneath(file: &str) -> Option<PathBuf> {
+    if file.contains('\0') {
+        return None;
+    }
     let mut out = PathBuf::new();
     for c in Path::new(file).components() {
         match c {

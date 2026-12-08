@@ -2,8 +2,12 @@
 // sets the SDK's own settings (AWS_ENDPOINT_URL, its credentials file, NODE_EXTRA_CA_CERTS), as
 // Node reads the certificate only at start-up.
 
+import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { createServer as listen } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
 import {
   CreateSecretCommand,
   DeleteSecretCommand,
@@ -11,6 +15,7 @@ import {
   RestoreSecretCommand,
   SecretsManagerClient,
 } from "@aws-sdk/client-secrets-manager";
+import { open } from "../src/index.ts";
 import "../src/aws-secrets-manager.ts";
 import { bytesOf, conformance, type Fixture, merge } from "./runner.ts";
 
@@ -88,4 +93,49 @@ conformance("aws-secrets-manager", async (c) => {
     },
   };
   return fx;
+});
+
+test("aws-secrets-manager: SecretString wins over SecretBinary", async () => {
+  const stand = createServer((_, res) => {
+    res.writeHead(200, { "content-type": "application/x-amz-json-1.1" });
+    res.end(
+      JSON.stringify({
+        Name: "myapp/db",
+        SecretString: "SENTINEL-value string",
+        SecretBinary: Buffer.from("SENTINEL-value binary").toString("base64"),
+      }),
+    );
+  });
+  await new Promise<void>((r) => stand.listen(0, "127.0.0.1", r));
+  process.env.AWS_ENDPOINT_URL = `http://127.0.0.1:${(stand.address() as { port: number }).port}`;
+  try {
+    const secret = await open({ provider: "aws-secrets-manager" }).get(
+      "myapp/db",
+    );
+    assert.equal(
+      new TextDecoder().decode(secret.bytes()),
+      "SENTINEL-value string",
+    );
+  } finally {
+    process.env.AWS_ENDPOINT_URL = endpoint;
+    stand.closeAllConnections();
+    stand.close();
+  }
+});
+
+test("aws-secrets-manager: no credentials to call with is unavailable", async () => {
+  const saved = process.env.AWS_SHARED_CREDENTIALS_FILE as string;
+  // Neither credentials nor a config file: the SDK's chain finds nothing (scripts/test-ts disables the instance role).
+  const none = join(tmpdir(), "kleidouchos-no-such-file");
+  process.env.AWS_SHARED_CREDENTIALS_FILE = none;
+  process.env.AWS_CONFIG_FILE = none;
+  try {
+    await assert.rejects(
+      open({ provider: "aws-secrets-manager" }).get("myapp/db"),
+      { kind: "unavailable" },
+    );
+  } finally {
+    process.env.AWS_SHARED_CREDENTIALS_FILE = saved;
+    delete process.env.AWS_CONFIG_FILE;
+  }
 });

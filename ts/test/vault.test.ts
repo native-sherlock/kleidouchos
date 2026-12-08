@@ -164,26 +164,24 @@ after(() => {
 for (const which of ["vault", "openbao"] as const) {
   conformance(which, async (c) => {
     const address = await start(which);
-    const mount = ((c.config?.mount as string | undefined) ??
-      "secret") as string;
+    // Seeded where the provider reads: the mount without a slash at either end.
+    const mount =
+      ((c.config?.mount as string | undefined) ?? "secret").replace(
+        /^\/+|\/+$/g,
+        "",
+      ) || "secret";
     const dir = await mkdtemp(join(tmpdir(), "kleidouchos-vault-"));
     const tokenFile = join(dir, "token");
     const seeded: string[] = [];
-    // KV v2 holds objects only, so a seed that is not a JSON object is stored as {"value": text}.
-    const asData = (v: Parameters<typeof bytesOf>[0]) => {
-      const text = new TextDecoder().decode(bytesOf(v));
-      try {
-        const o = JSON.parse(text);
-        if (o && typeof o === "object" && !Array.isArray(o)) return o;
-      } catch {}
-      return { value: text };
-    };
-    const wrapped = new Set<string>();
+    // KV v2 holds objects only, so a case seeds vault with JSON objects.
     const put = async (values: NonNullable<typeof c.seed>) => {
       for (const [name, v] of Object.entries(values)) {
-        const data = asData(v);
-        if ("value" in data && Object.keys(data).length === 1)
-          wrapped.add(name);
+        let data: unknown;
+        try {
+          data = JSON.parse(new TextDecoder().decode(bytesOf(v)));
+        } catch {}
+        if (!data || typeof data !== "object" || Array.isArray(data))
+          throw new Error(`vault is seeded with JSON objects only: ${name}`);
         await api(address, "POST", `${mount}/data/${name}`, { data });
         seeded.push(name);
       }
@@ -245,7 +243,6 @@ for (const which of ["vault", "openbao"] as const) {
         await api(address, "POST", "auth/token/revoke", { token: lastToken });
       },
       signins: () => signins,
-      bytesAsSeeded: (name) => !wrapped.has(name),
       async close() {
         for (const name of seeded)
           await api(address, "DELETE", `${mount}/metadata/${name}`);

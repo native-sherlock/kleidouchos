@@ -68,13 +68,11 @@ var (
 	providers = map[string]Factory{}
 )
 
-// Register adds a provider. It panics on a second registration of one id.
+// Register adds a provider. Registering an id again replaces its provider, a
+// built-in's too, so a test can put its own in its place.
 func Register(id string, f Factory) {
 	mu.Lock()
 	defer mu.Unlock()
-	if _, ok := providers[id]; ok {
-		panic("kleidouchos: provider " + id + " registered twice")
-	}
 	providers[id] = f
 }
 
@@ -100,13 +98,16 @@ func Open(ctx context.Context, cfg Config) (Store, error) {
 	return limited{s}, nil
 }
 
-// limited stops a read the caller already cancelled, and gives up after
-// DefaultTimeout when the caller set no deadline.
+// limited stops a read the caller already cancelled, refuses an empty name for
+// every provider, and gives up after DefaultTimeout when the caller set no deadline.
 type limited struct{ Store }
 
 func (l limited) Get(ctx context.Context, name string, opts *GetOptions) (*Secret, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if name == "" {
+		return nil, Errorf(NotFound, nil, "no secret %q", name)
 	}
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc

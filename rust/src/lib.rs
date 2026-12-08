@@ -49,9 +49,10 @@ pub enum Kind {
     NotFound,
     /// The store refused the caller, after one fresh sign-in.
     Denied,
-    /// The store could not be reached, or answered with an error of its own.
+    /// The store could not be reached, or answered with an error of its own, or no
+    /// credentials were found to call it with.
     Unavailable,
-    /// [`Secret::fields`] was asked of a value that is not an object of strings.
+    /// [`Secret::fields`] was asked of a value that is not a UTF-8 JSON object of strings.
     InvalidValue,
     /// The configuration names a provider that is not registered.
     UnknownProvider,
@@ -304,18 +305,42 @@ mod tests {
     // A value given in code is downcast to one type, so a near miss must fail loudly.
     #[test]
     fn a_code_only_setting_given_wrong_is_invalid_config() {
-        let memory = || Config::new(json!({ "provider": "memory" }));
-        let file = json!({ "provider": "file", "dir": "/run/secrets", "fileFor": "myapp.db" });
-        for config in [
-            memory(),
-            memory().with(
-                "values",
-                std::collections::HashMap::<String, Vec<u8>>::new(),
-            ),
-            Config::new(file),
-        ] {
+        let refused = |config: Config| {
             let kind = open(config).err().and_then(|e| e.kind());
             assert_eq!(kind, Some(Kind::InvalidConfig));
-        }
+        };
+        let memory = Config::new(json!({ "provider": "memory" }));
+        refused(memory.with(
+            "values",
+            std::collections::HashMap::<String, Vec<u8>>::new(),
+        ));
+        let file = json!({ "provider": "file", "dir": "/run/secrets", "fileFor": "myapp.db" });
+        refused(Config::new(file));
+        #[cfg(feature = "vault")]
+        refused(
+            Config::new(json!({
+                "provider": "vault",
+                "address": "http://vault.example",
+                "auth": { "method": "token", "tokenFile": "/run/secrets/token" },
+            }))
+            .with("httpClient", Arc::new(vault::HttpClient::new())),
+        );
+        #[cfg(feature = "aws-secrets-manager")]
+        refused(
+            Config::new(json!({ "provider": "aws-secrets-manager" }))
+                .with("httpClient", aws_config::SdkConfig::builder().build()),
+        );
+    }
+
+    // This replacement still opens memory's store, so tests running alongside see no change.
+    #[test]
+    fn register_replaces_a_built_in() {
+        static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        register("memory", |config| {
+            OPENED.store(true, std::sync::atomic::Ordering::SeqCst);
+            memory::from_config(config)
+        });
+        open(Config::new(json!({ "provider": "memory" }))).unwrap();
+        assert!(OPENED.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

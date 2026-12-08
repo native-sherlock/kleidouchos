@@ -1,6 +1,7 @@
 """The ``memory`` provider, for tests.
 
-Config: ``values``, a mapping of names to ``str`` or ``bytes``. It is read live, so a test may change it.
+Config: ``values``, a mapping of names to ``str`` or ``bytes``; without it, an empty store. It is read
+live, so a test may change it.
 """
 
 from collections.abc import Mapping
@@ -21,8 +22,10 @@ class _Memory:
 
 def _open(config: Config) -> _Memory:
     values = config.get("values")
+    if values is None:
+        values = {}
     if not isinstance(values, Mapping):
-        raise KleidouchosError("invalid_config", "memory needs values")
+        raise KleidouchosError("invalid_config", "memory: values must be a mapping")
     return _Memory(values)
 
 

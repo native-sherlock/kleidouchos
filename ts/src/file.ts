@@ -22,12 +22,18 @@ register("file", (config: Config) => {
         rel === "" ||
         rel === ".." ||
         rel.startsWith("../") ||
-        isAbsolute(rel)
+        isAbsolute(rel) ||
+        path.includes("\0")
       )
         throw new KleidouchosError("not_found", "no secret has that name");
       try {
+        const top = await realpath(root).catch((err) => {
+          throw new KleidouchosError("unavailable", "dir cannot be reached", {
+            cause: err,
+          });
+        });
         // A symlink inside dir that leads outside it is refused, as a name that does; one that stays inside (a mounted Kubernetes Secret) is read.
-        const real = relative(await realpath(root), await realpath(path));
+        const real = relative(top, await realpath(path));
         if (real === ".." || real.startsWith("../") || isAbsolute(real))
           throw new KleidouchosError("not_found", "no secret has that name");
         return new Secret(await readFile(path, { signal }));

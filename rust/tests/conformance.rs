@@ -71,6 +71,8 @@ impl Fixture {
         }
         let config = Config::new(settings);
         match self {
+            // A case's null removes a setting, the code-only ones too.
+            Fixture::Memory(_) if over.get("values").is_some_and(Value::is_null) => config,
             Fixture::Memory(values) => config.with("values", values.clone()),
             Fixture::File {
                 file_for: Some(map),
@@ -528,9 +530,10 @@ mod vault {
     }
 
     // Rust cancels by dropping, which no case can express mid-sign-in: the sign-in
-    // shared by every read must survive the read that started it being dropped.
+    // shared by every read must survive the read that started it being dropped, and
+    // each read keeps its own limit, whether it signs in or waits on another's.
     #[tokio::test]
-    async fn a_read_dropped_mid_sign_in_leaves_the_next_read_working() {
+    async fn a_read_dropped_mid_sign_in_fails_no_other_read() {
         let logins = Arc::new(AtomicU64::new(0));
         let seen = logins.clone();
         let port = serve(move |req| {
@@ -558,15 +561,21 @@ mod vault {
             "auth": { "method": "kubernetes", "role": "myapp", "tokenFile": token_file },
         })))
         .unwrap();
-        let options = kleidouchos::GetOptions {
-            timeout: Some(Duration::from_millis(500)),
+        let limit = |ms| kleidouchos::GetOptions {
+            timeout: Some(Duration::from_millis(ms)),
             ..Default::default()
         };
 
-        let stopped = store.get("myapp/db", options).await.unwrap_err();
-        assert!(stopped.is_timeout(), "{stopped}");
-        let secret = store.get("myapp/db", options).await.unwrap();
-        assert_eq!(secret.fields().unwrap()["username"], "app");
+        // First polled in this order: the first read signs in, the others wait on it.
+        let (signer, waiter, patient) = tokio::join!(
+            store.get("myapp/db", limit(500)),
+            store.get("myapp/db", limit(200)),
+            store.get("myapp/db", limit(5000)),
+        );
+        for stopped in [signer.unwrap_err(), waiter.unwrap_err()] {
+            assert!(stopped.is_timeout(), "{stopped}");
+        }
+        assert_eq!(patient.unwrap().fields().unwrap()["username"], "app");
         assert_eq!(logins.load(Ordering::SeqCst), 2);
     }
 
@@ -811,12 +820,12 @@ mod vault {
             std::fs::write(&self.token_file, token).unwrap();
         }
 
-        /// A key-value store holds fields only, so a value that is not an object is kept as `{"value": text}`.
+        /// A key-value store holds fields only, so a case seeds it with JSON objects only.
         pub async fn set(&self, name: &str, value: Vec<u8>) {
             let data = serde_json::from_slice(&value)
                 .ok()
                 .filter(Value::is_object)
-                .unwrap_or_else(|| json!({ "value": String::from_utf8_lossy(&value) }));
+                .unwrap_or_else(|| panic!("a vault seed must be a JSON object: {name:?}"));
             let path = format!("{}/data/{name}", self.mount);
             self.dev.must("POST", &path, json!({ "data": data })).await;
             self.seeded.lock().unwrap().push(name.to_owned());

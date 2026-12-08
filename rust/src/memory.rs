@@ -13,12 +13,14 @@ pub fn new(values: Values) -> Box<dyn Store> {
     Box::new(Memory(values))
 }
 
-/// The setting `values`, given in code as a [`Values`], is required.
+/// The setting `values`, given in code as a [`Values`], is optional: without it,
+/// the store is empty.
 pub(crate) fn from_config(config: &Config) -> Result<Box<dyn Store>, Error> {
     let values = config
         .code::<Values>("values")?
-        .ok_or_else(|| Error::new(Kind::InvalidConfig, r#"missing setting "values""#))?;
-    Ok(new(values.clone()))
+        .cloned()
+        .unwrap_or_default();
+    Ok(new(values))
 }
 
 struct Memory(Values);
