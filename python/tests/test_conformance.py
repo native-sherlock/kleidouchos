@@ -1,20 +1,29 @@
-"""Runs the cases in ../../conformance against the memory and file providers."""
+"""Runs the cases in ../../conformance against the memory and file providers, and the vault
+provider against a real Vault and a real OpenBao in Docker."""
 
 import asyncio
 import base64
 import json
 import logging
+import os
 import re
+import socket
+import subprocess
+import threading
 import time
-from collections.abc import Callable
+import urllib.request
+from collections.abc import Callable, Iterator
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 import kleidouchos
 import kleidouchos.file
 import kleidouchos.memory
+import kleidouchos.vault
 from kleidouchos import KleidouchosError, Store
 
 type Case = dict[str, Any]
@@ -107,7 +116,13 @@ def test_case(
     assert not MARKER.search(caplog.text), "a log line holds a secret"
 
 
-async def run(case: Case, config: dict[str, Any], set_values: Setter) -> None:
+async def run(
+    case: Case,
+    config: dict[str, Any],
+    set_values: Setter,
+    revoke_token: Callable[[], None] | None = None,
+    signins: Callable[[], int] | None = None,
+) -> None:
     try:
         store: Store = kleidouchos.open(config)
         if "cached" in case:
@@ -120,13 +135,17 @@ async def run(case: Case, config: dict[str, Any], set_values: Setter) -> None:
     for step in case["steps"]:
         if "set" in step:
             set_values(step["set"])
+        elif step.get("revoke_token") and revoke_token:
+            revoke_token()
         elif "get" not in step:
             pytest.skip(f"the fixture has no {next(iter(step))}")
-        elif "signins" in step["expect"]:
+        elif "signins" in step["expect"] and signins is None:
             pytest.skip("the store has no sign-ins")
         else:
             reads = (read(store, step) for _ in range(step.get("concurrent", 1)))
             await asyncio.gather(*reads)
+            if signins and "signins" in step["expect"]:
+                assert signins() == step["expect"]["signins"], "sign-ins differ"
 
 
 async def read(store: Store, step: dict[str, Any]) -> None:
@@ -167,3 +186,280 @@ async def read(store: Store, step: dict[str, Any]) -> None:
             secret.fields()
         assert_no_secret(raised.value)
         assert raised.value.kind == expect["fieldsError"]
+
+
+# The vault provider against a real Vault and a real OpenBao, each in Docker on the host
+# network and a free port. The kubernetes method needs a TokenReview answer, which the
+# Reviewer below gives, counting each one as a sign-in.
+
+ROOT_TOKEN = "SENTINEL-token-root"
+STORES = {
+    "vault": ("hashicorp/vault:latest", "VAULT"),
+    "openbao": ("openbao/openbao:latest", "BAO"),
+}
+
+
+def _part(text: str) -> str:
+    return base64.urlsafe_b64encode(text.encode()).rstrip(b"=").decode()
+
+
+# An unsigned service-account token with the claims the kubernetes method reads: the
+# store checks it with the Reviewer, not by its signature.
+JWT = ".".join(
+    map(
+        _part,
+        [
+            '{"alg":"RS256","typ":"JWT"}',
+            (
+                '{"iss":"kubernetes/serviceaccount","sub":"system:serviceaccount:default:myapp",'
+                '"kubernetes.io":{"namespace":"default","serviceaccount":{"name":"myapp","uid":"1"}}}'
+            ),
+            "sig",
+        ],
+    )
+)
+
+
+class Reviewer(BaseHTTPRequestHandler):
+    """Vouches for any service-account token, as Kubernetes' TokenReview would for JWT."""
+
+    reviews = 0  # one server thread answers, so the count needs no lock
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        Reviewer.reviews += 1
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(
+            b'{"apiVersion":"authentication.k8s.io/v1","kind":"TokenReview","status":'
+            b'{"authenticated":true,"user":{"username":"system:serviceaccount:default:myapp",'
+            b'"uid":"1","groups":["system:serviceaccounts"]}}}'
+        )
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port: int = s.getsockname()[1]
+        return port
+
+
+def api(address: str, method: str, path: str, body: object = None) -> Any:
+    """Calls the store directly, as root."""
+    request = urllib.request.Request(
+        f"{address}/v1/{path}",
+        method=method,
+        headers={"X-Vault-Token": ROOT_TOKEN},
+        data=None if body is None else json.dumps(body).encode(),
+    )
+    with urllib.request.urlopen(request) as response:
+        answer = response.read()
+    return json.loads(answer) if answer else None
+
+
+def ca_cert(tmp: Path) -> str:
+    """Any certificate: OpenBao wants a CA even though the Reviewer is plain http."""
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:prime256v1",
+        ]
+        + ["-nodes", "-subj", "/CN=test", "-days", "1"]
+        + ["-keyout", str(tmp / "key"), "-out", str(tmp / "cert")],
+        check=True,
+        capture_output=True,
+    )
+    return (tmp / "cert").read_text()
+
+
+def configure(address: str, reviewer: str, ca: str) -> None:
+    for _ in range(150):
+        try:
+            api(address, "GET", "sys/health")
+            break
+        except OSError:
+            time.sleep(0.2)
+    else:
+        raise RuntimeError(f"no store came up at {address}")
+    api(address, "POST", "sys/mounts/kv", {"type": "kv", "options": {"version": "2"}})
+    policy = 'path "secret/data/*" { capabilities = ["read"] }\npath "kv/data/*" { capabilities = ["read"] }'
+    api(address, "PUT", "sys/policies/acl/kv-read", {"policy": policy})
+    api(address, "POST", "sys/auth/kubernetes", {"type": "kubernetes"})
+    api(
+        address,
+        "POST",
+        "auth/kubernetes/config",
+        {
+            "kubernetes_host": reviewer,
+            "token_reviewer_jwt": "x",
+            "disable_local_ca_jwt": True,
+            "disable_iss_validation": True,
+            "kubernetes_ca_cert": ca,
+        },
+    )
+    role = {
+        "bound_service_account_names": "myapp",
+        "bound_service_account_namespaces": "default",
+        "ttl": "1h",
+    }
+    api(address, "POST", "auth/kubernetes/role/myapp", role | {"policies": "kv-read"})
+    api(
+        address, "POST", "auth/kubernetes/role/myapp-denied", role
+    )  # signs in, reads nothing
+
+
+@pytest.fixture(scope="session")
+def stores(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
+    """Runs a Vault and an OpenBao for the whole run, and removes them at its end, pass or fail."""
+    if os.environ.get("KLEIDOUCHOS_NO_DOCKER"):
+        pytest.skip("KLEIDOUCHOS_NO_DOCKER is set")
+    reviewer = HTTPServer(("127.0.0.1", 0), Reviewer)
+    threading.Thread(target=reviewer.serve_forever, daemon=True).start()
+    names: list[str] = []
+    try:
+        addresses = {}
+        for which, (image, env) in STORES.items():
+            # Unique to this run, since another run may use Docker at the same time.
+            names.append(name := f"kleidouchos-py-{which}-{os.getpid()}")
+            port = free_port()
+            subprocess.run(
+                ["docker", "run", "-d", "--rm", "--name", name, "--network", "host"]
+                + ["-e", f"{env}_DEV_ROOT_TOKEN_ID={ROOT_TOKEN}"]
+                + ["-e", f"{env}_DEV_LISTEN_ADDRESS=127.0.0.1:{port}"]
+                + [image, "server", "-dev"],
+                check=True,
+                capture_output=True,
+            )
+            addresses[which] = f"http://127.0.0.1:{port}"
+        ca = ca_cert(tmp_path_factory.mktemp("ca"))
+        for address in addresses.values():
+            configure(address, f"http://127.0.0.1:{reviewer.server_port}", ca)
+        yield addresses
+    finally:
+        subprocess.run(["docker", "rm", "-f", *names], check=False, capture_output=True)
+        reviewer.shutdown()
+        reviewer.server_close()
+
+
+class Errors(httpx.AsyncBaseTransport):
+    """A store that answers every read with an error of its own, and signs in as usual."""
+
+    def __init__(self) -> None:
+        self._store = httpx.AsyncHTTPTransport()
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if "/data/" in request.url.path:
+            return httpx.Response(
+                500, json={"errors": ["internal error SENTINEL-value"]}
+            )
+        return await self._store.handle_async_request(request)
+
+
+class VaultFixture:
+    """One case's store: the config to open, its seeds, and the levers its steps pull."""
+
+    def __init__(self, address: str, case: Case, tmp: Path) -> None:
+        self.address = address
+        self.mount = case.get("config", {}).get("mount", "secret")
+        self.seeded: list[str] = []
+        self.base = Reviewer.reviews
+        self.hangs: socket.socket | None = None
+        token_file = tmp / "token"
+        method = (case.get("config", {}).get("auth") or {}).get("method")
+        token = ROOT_TOKEN if method == "token" else JWT
+        token_file.write_text(case.get("token") or token)
+        role = "myapp-denied" if case.get("store") == "refuses" else "myapp"
+        auth = {"method": "kubernetes", "role": role, "tokenFile": str(token_file)}
+        self.config: dict[str, Any] = {
+            "provider": "vault",
+            "address": address,
+            "auth": auth,
+        }
+        match case.get("store"):
+            case "down":
+                self.config["address"] = f"http://127.0.0.1:{free_port()}"
+            case "hangs":
+                # The system accepts the connection; nothing ever reads it or answers.
+                self.hangs = socket.create_server(("127.0.0.1", 0))
+                self.config["address"] = (
+                    f"http://127.0.0.1:{self.hangs.getsockname()[1]}"
+                )
+            case "errors":
+                self.config["httpClient"] = httpx.AsyncClient(transport=Errors())
+        self.set(case.get("seed", {}))
+
+    def set(self, values: dict[str, Value]) -> None:
+        for name, value in values.items():
+            text = as_bytes(value).decode()
+            try:
+                data = json.loads(text)
+            except ValueError:
+                data = None
+            # A key-value store holds fields, so a value that is not an object is stored as {"value": ...}.
+            fields = data if isinstance(data, dict) else {"value": text}
+            api(self.address, "POST", f"{self.mount}/data/{name}", {"data": fields})
+            self.seeded.append(name)
+
+    def revoke_token(self) -> None:
+        """Revokes every token the kubernetes method gave, as if it had expired."""
+        for accessor in api(self.address, "LIST", "auth/token/accessors")["data"][
+            "keys"
+        ]:
+            token = api(
+                self.address,
+                "POST",
+                "auth/token/lookup-accessor",
+                {"accessor": accessor},
+            )
+            if token["data"]["display_name"].startswith("kubernetes-"):
+                api(
+                    self.address,
+                    "POST",
+                    "auth/token/revoke-accessor",
+                    {"accessor": accessor},
+                )
+
+    def signins(self) -> int:
+        return Reviewer.reviews - self.base
+
+    def close(self) -> None:
+        for name in self.seeded:
+            api(self.address, "DELETE", f"{self.mount}/metadata/{name}")
+        if self.hangs:
+            self.hangs.close()
+
+
+@pytest.mark.parametrize(
+    ("which", "case"),
+    [
+        pytest.param(w, c, id=f"{w}: {c['name']}")
+        for c in CASES
+        for w in STORES
+        if w in c["providers"]
+    ],
+)
+def test_store_case(
+    which: str,
+    case: Case,
+    stores: dict[str, str],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Each case opens provider vault, unless its config says openbao."""
+    caplog.set_level(logging.DEBUG)
+    fx = VaultFixture(stores[which], case, tmp_path)
+    try:
+        config = merge(fx.config, case.get("config", {}))
+        asyncio.run(run(case, config, fx.set, fx.revoke_token, fx.signins))
+    finally:
+        fx.close()
+    assert not MARKER.search(caplog.text), "a log line holds a secret"
