@@ -88,12 +88,12 @@ func runCase(t *testing.T, c *Case, fx Fixture) {
 		case s.Set != nil:
 			for n, v := range s.Set {
 				if err := fx.Set(n, v); err != nil {
-					t.Fatalf("step %d: %v", i, err)
+					stepFailed(t, i, err)
 				}
 			}
 		case s.RevokeToken:
 			if err := fx.RevokeToken(); err != nil {
-				t.Fatalf("step %d: %v", i, err)
+				stepFailed(t, i, err)
 			}
 		case s.Get != nil:
 			n := max(s.Concurrent, 1)
@@ -206,4 +206,12 @@ func clone(v any) any {
 		return c
 	}
 	return v
+}
+
+func stepFailed(t *testing.T, i int, err error) {
+	t.Helper()
+	if errors.Is(err, ErrSkip) {
+		t.Skip(err)
+	}
+	t.Fatalf("step %d: %v", i, err)
 }

@@ -1,0 +1,233 @@
+// Package vault is the "vault" provider, also registered as "openbao": HashiCorp
+// Vault and OpenBao, which keeps Vault's API, read from the key-value store version 2.
+package vault
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+
+	kleidouchos "github.com/native-sherlock/kleidouchos/go"
+)
+
+const maxBody = 8 << 20
+
+type store struct {
+	base      *url.URL
+	mount     string
+	method    string // "kubernetes" or "token"
+	role      string
+	tokenFile string
+	loginPath string
+	client    *http.Client
+
+	// mu guards the token and its generation. A read whose token was refused asks
+	// refresh with the generation it used, so concurrent reads share one sign-in.
+	// shortcut: a sign-in runs under the first caller's context, so another caller
+	// waits on it without a deadline of its own; upgrade if sign-ins get slow.
+	mu    sync.Mutex
+	token string
+	gen   int
+}
+
+func newStore(cfg kleidouchos.Config) (*store, error) {
+	bad := func(format string, args ...any) error {
+		return kleidouchos.Errorf(kleidouchos.InvalidConfig, nil, format, args...)
+	}
+	address, err := cfg.String("address")
+	if err != nil {
+		return nil, err
+	}
+	base, perr := url.Parse(address)
+	if address == "" || perr != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" {
+		return nil, bad(`setting "address" must be an http or https URL`)
+	}
+	mount, err := cfg.String("mount")
+	if err != nil {
+		return nil, err
+	}
+	if mount = strings.Trim(mount, "/"); mount == "" {
+		mount = "secret"
+	}
+	auth, err := cfg.Map("auth")
+	if err != nil {
+		return nil, err
+	}
+	str := func(k string) (string, error) { return kleidouchos.Config(auth).String(k) }
+	s := &store{base: base, mount: mount, client: http.DefaultClient}
+	if c, ok := cfg["httpClient"].(*http.Client); ok {
+		s.client = c
+	}
+	if s.method, err = str("method"); err != nil {
+		return nil, err
+	}
+	if s.tokenFile, err = str("tokenFile"); err != nil {
+		return nil, err
+	}
+	if s.role, err = str("role"); err != nil {
+		return nil, err
+	}
+	if s.loginPath, err = str("path"); err != nil {
+		return nil, err
+	}
+	if s.loginPath = strings.Trim(s.loginPath, "/"); s.loginPath == "" {
+		s.loginPath = "kubernetes"
+	}
+	switch s.method {
+	case "kubernetes":
+		if s.role == "" || s.tokenFile == "" {
+			return nil, bad(`auth method "kubernetes" needs "role" and "tokenFile"`)
+		}
+	case "token":
+		if s.tokenFile == "" {
+			return nil, bad(`auth method "token" needs "tokenFile"`)
+		}
+	default:
+		return nil, bad(`setting "auth" needs a "method", "kubernetes" or "token"`)
+	}
+	return s, nil
+}
+
+func (s *store) Get(ctx context.Context, name string, _ *kleidouchos.GetOptions) (*kleidouchos.Secret, error) {
+	segs := strings.Split(name, "/")
+	for i, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." {
+			return nil, kleidouchos.Errorf(kleidouchos.NotFound, nil, "no secret %q", name)
+		}
+		segs[i] = url.PathEscape(seg)
+	}
+	endpoint := s.base.JoinPath("v1", s.mount, "data").String() + "/" + strings.Join(segs, "/")
+
+	token, gen, err := s.current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for refreshed := false; ; refreshed = true {
+		status, body, err := s.do(ctx, http.MethodGet, endpoint, token, nil)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case status == http.StatusOK:
+			return parse(body)
+		case status == http.StatusNotFound:
+			return nil, kleidouchos.Errorf(kleidouchos.NotFound, nil, "no secret %q", name)
+		case status == http.StatusUnauthorized || status == http.StatusForbidden:
+			if refreshed {
+				return nil, kleidouchos.Errorf(kleidouchos.Denied, nil, "the store refused the caller")
+			}
+			if token, gen, err = s.refresh(ctx, gen); err != nil {
+				return nil, err
+			}
+		default:
+			return nil, kleidouchos.Errorf(kleidouchos.Unavailable, nil, "the store answered with status %d", status)
+		}
+	}
+}
+
+func parse(body []byte) (*kleidouchos.Secret, error) {
+	var r struct {
+		Data struct{ Data json.RawMessage }
+	}
+	if err := json.Unmarshal(body, &r); err != nil {
+		return nil, kleidouchos.Errorf(kleidouchos.Unavailable, nil, "the store's answer is not what a key-value store version 2 gives")
+	}
+	if len(r.Data.Data) == 0 || string(r.Data.Data) == "null" { // a deleted version
+		return nil, kleidouchos.Errorf(kleidouchos.NotFound, nil, "the secret has no current version")
+	}
+	return kleidouchos.NewSecret(r.Data.Data), nil
+}
+
+// do sends one request. A caller's cancellation or deadline comes back as the context's error.
+func (s *store) do(ctx context.Context, method, target, token string, payload []byte) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(payload))
+	if err != nil {
+		return 0, nil, kleidouchos.Errorf(kleidouchos.InvalidConfig, nil, "the request cannot be made")
+	}
+	if token != "" {
+		req.Header.Set("X-Vault-Token", token)
+	}
+	resp, err := s.client.Do(req)
+	if err == nil {
+		defer resp.Body.Close()
+		var body []byte
+		if body, err = io.ReadAll(io.LimitReader(resp.Body, maxBody)); err == nil {
+			return resp.StatusCode, body, nil
+		}
+	}
+	if ctx.Err() != nil {
+		return 0, nil, ctx.Err()
+	}
+	return 0, nil, kleidouchos.Errorf(kleidouchos.Unavailable, err, "the store could not be reached")
+}
+
+func (s *store) current(ctx context.Context) (string, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.token == "" {
+		return s.signIn(ctx)
+	}
+	return s.token, s.gen, nil
+}
+
+// refresh signs in again unless another read already did since generation stale.
+func (s *store) refresh(ctx context.Context, stale int) (string, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gen != stale && s.token != "" {
+		return s.token, s.gen, nil
+	}
+	return s.signIn(ctx)
+}
+
+// signIn is called with mu held.
+func (s *store) signIn(ctx context.Context) (string, int, error) {
+	file, err := os.ReadFile(s.tokenFile)
+	if err != nil {
+		return "", 0, kleidouchos.Errorf(kleidouchos.InvalidConfig, err, "cannot read the tokenFile")
+	}
+	token := strings.TrimSpace(string(file))
+	if s.method == "kubernetes" {
+		payload, _ := json.Marshal(map[string]string{"role": s.role, "jwt": token})
+		status, body, err := s.do(ctx, http.MethodPost, s.base.JoinPath("v1", "auth", s.loginPath, "login").String(), "", payload)
+		if err != nil {
+			return "", 0, err
+		}
+		switch status {
+		case http.StatusOK:
+		case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden:
+			return "", 0, kleidouchos.Errorf(kleidouchos.Denied, nil, "the store refused the sign-in")
+		default:
+			return "", 0, kleidouchos.Errorf(kleidouchos.Unavailable, nil, "the store answered the sign-in with status %d", status)
+		}
+		var r struct {
+			Auth struct {
+				ClientToken string `json:"client_token"`
+			}
+		}
+		if json.Unmarshal(body, &r) != nil || r.Auth.ClientToken == "" {
+			return "", 0, kleidouchos.Errorf(kleidouchos.Unavailable, nil, "the store's sign-in answer holds no token")
+		}
+		token = r.Auth.ClientToken
+	}
+	if token == "" {
+		return "", 0, kleidouchos.Errorf(kleidouchos.InvalidConfig, nil, "the tokenFile is empty")
+	}
+	s.token = token
+	s.gen++
+	return s.token, s.gen, nil
+}
+
+func init() {
+	factory := func(_ context.Context, cfg kleidouchos.Config) (kleidouchos.Store, error) {
+		return newStore(cfg)
+	}
+	kleidouchos.Register("vault", factory)
+	kleidouchos.Register("openbao", factory)
+}
