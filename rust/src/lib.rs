@@ -2,7 +2,8 @@
 //!
 //! The behaviour follows the specification in the repository's `docs/specification.md`.
 //! The `file` and `memory` providers are always in; the feature `vault` adds the
-//! [`vault`] provider, also accepted as `openbao`.
+//! [`vault`] provider, also accepted as `openbao`, and the feature
+//! `aws-secrets-manager` the [`aws_secrets_manager`] provider.
 //!
 //! ```
 //! use kleidouchos::{Config, GetOptions, open};
@@ -24,6 +25,8 @@ use std::pin::Pin;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+#[cfg(feature = "aws-secrets-manager")]
+pub mod aws_secrets_manager;
 mod cached;
 mod config;
 pub mod file;
@@ -174,6 +177,8 @@ pub fn open(config: Config) -> Result<Box<dyn Store>, Error> {
         (None, "memory") => memory::from_config(&config)?,
         #[cfg(feature = "vault")]
         (None, "vault" | "openbao") => vault::from_config(&config)?,
+        #[cfg(feature = "aws-secrets-manager")]
+        (None, "aws-secrets-manager") => aws_secrets_manager::from_config(&config)?,
         _ => {
             return Err(Error::new(
                 Kind::UnknownProvider,
@@ -286,6 +291,14 @@ mod tests {
                 .and_then(|e| e.kind());
             assert_eq!(kind, Some(Kind::UnknownProvider), "{id}");
         }
+    }
+
+    #[cfg(not(feature = "aws-secrets-manager"))]
+    #[test]
+    fn aws_secrets_manager_is_unknown_without_its_feature() {
+        let config = Config::new(json!({ "provider": "aws-secrets-manager" }));
+        let kind = open(config).err().and_then(|e| e.kind());
+        assert_eq!(kind, Some(Kind::UnknownProvider));
     }
 
     // A value given in code is downcast to one type, so a near miss must fail loudly.

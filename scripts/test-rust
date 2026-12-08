@@ -1,8 +1,13 @@
 #!/bin/sh
-# Rust: format, lint and tests, with every feature on.
+# Rust: format, lint and tests, with every feature on. The vault and openbao
+# cases start their own containers; AWS Emulator is started by aws-emulator and
+# reached through the SDK's own settings.
 set -eu
-cd "$(dirname "$0")/../rust"
+here="$(cd "$(dirname "$0")/.." && pwd)"
+. "$here/scripts/aws-emulator"
+cd "$here/rust"
 cargo fmt --check
 cargo clippy --all-targets --all-features --locked -- -D warnings
 cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --all-targets --no-default-features --features aws-secrets-manager -- -D warnings
 cargo test --all-features --locked

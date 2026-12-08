@@ -1,6 +1,7 @@
-//! Runs the cases in ../conformance against the memory and file providers, and
-//! with the `vault` feature against a real Vault and a real OpenBao in Docker, as
-//! conformance/README.md describes.
+//! Runs the cases in ../conformance against the memory and file providers, with
+//! the `vault` feature against a real Vault and a real OpenBao in Docker, and with
+//! the `aws-secrets-manager` feature against AWS Emulator, as conformance/README.md
+//! describes.
 
 use std::collections::HashMap;
 use std::fs;
@@ -23,6 +24,8 @@ enum Fixture {
     },
     #[cfg(feature = "vault")]
     Vault(vault::Fixture),
+    #[cfg(feature = "aws-secrets-manager")]
+    Aws(aws::Fixture),
 }
 
 impl Fixture {
@@ -58,6 +61,8 @@ impl Fixture {
             Fixture::File { dir, .. } => json!({ "provider": "file", "dir": dir }),
             #[cfg(feature = "vault")]
             Fixture::Vault(v) => v.settings(),
+            #[cfg(feature = "aws-secrets-manager")]
+            Fixture::Aws(_) => json!({ "provider": "aws-secrets-manager" }),
         };
         merge(&mut settings, over);
         #[cfg(feature = "vault")]
@@ -76,6 +81,8 @@ impl Fixture {
                     Arc::new(move |n: &str| map.get(n).cloned().unwrap_or_else(|| n.to_owned()));
                 config.with("fileFor", file_for)
             }
+            #[cfg(feature = "aws-secrets-manager")]
+            Fixture::Aws(a) => config.with("httpClient", a.client.clone()),
             _ => config,
         }
     }
@@ -88,6 +95,17 @@ impl Fixture {
             Fixture::File { dir, .. } => write(&dir.join(name), &value),
             #[cfg(feature = "vault")]
             Fixture::Vault(v) => v.set(name, value).await,
+            #[cfg(feature = "aws-secrets-manager")]
+            Fixture::Aws(a) => a.set(name, value).await,
+        }
+    }
+
+    /// The name a case's `name` is read by: its own, unless the store keeps each case's names apart.
+    fn qualify(&self, name: &str) -> String {
+        match self {
+            #[cfg(feature = "aws-secrets-manager")]
+            Fixture::Aws(a) => a.qualify(name),
+            _ => name.to_owned(),
         }
     }
 
@@ -207,6 +225,15 @@ async fn run(provider: &str) {
         _ => None,
     };
 
+    #[cfg(feature = "aws-secrets-manager")]
+    if provider == "aws-secrets-manager" && !aws::emulator() {
+        eprintln!(
+            "{provider}: {} skipped, KLEIDOUCHOS_NO_DOCKER is set",
+            cases.len()
+        );
+        return;
+    }
+
     let (mut passed, mut skipped, mut failed) = (0, Vec::new(), Vec::new());
     for (i, case) in cases.iter().enumerate() {
         let fx = match provider {
@@ -215,6 +242,8 @@ async fn run(provider: &str) {
             "vault" | "openbao" => {
                 Fixture::Vault(vault::Fixture::new(dev.clone().unwrap(), case, i).await)
             }
+            #[cfg(feature = "aws-secrets-manager")]
+            "aws-secrets-manager" => Fixture::Aws(aws::Fixture::new(case, i).await),
             _ => Fixture::file(case, i),
         };
         for (name, v) in entries(&case["seed"]) {
@@ -229,6 +258,10 @@ async fn run(provider: &str) {
         #[cfg(feature = "vault")]
         if let Fixture::Vault(v) = &fx {
             v.clean().await;
+        }
+        #[cfg(feature = "aws-secrets-manager")]
+        if let Fixture::Aws(a) = &fx {
+            a.clean().await;
         }
     }
     eprintln!(
@@ -270,19 +303,24 @@ async fn run_case(case: &Value, fx: &Fixture) -> Outcome {
                 fx.set(&name, v).await;
             }
         } else if step.get("delete").is_some() {
-            return Outcome::Skipped(format!("step {i}: the fixture cannot delete"));
+            match fx {
+                #[cfg(feature = "aws-secrets-manager")]
+                Fixture::Aws(a) => a.delete(step["delete"].as_str().unwrap()).await,
+                _ => return Outcome::Skipped(format!("step {i}: the fixture cannot delete")),
+            }
         } else if step.get("revoke_token").is_some() {
             match fx {
                 #[cfg(feature = "vault")]
                 Fixture::Vault(v) => v.revoke_token().await,
                 _ => return Outcome::Skipped(format!("step {i}: the fixture holds no token")),
             }
-        } else if step.get("get").is_some() {
+        } else if let Some(name) = step["get"].as_str() {
+            let name = fx.qualify(name);
             let n = step["concurrent"].as_u64().unwrap_or(1);
             let mut reads = JoinSet::new();
             for _ in 0..n {
-                let (store, step) = (store.clone(), step.clone());
-                reads.spawn(async move { read(&*store, &step).await });
+                let (store, name, step) = (store.clone(), name.clone(), step.clone());
+                reads.spawn(async move { read(&*store, &name, &step).await });
             }
             if let Some(Err(why)) = reads.join_all().await.into_iter().find(Result::is_err) {
                 return Outcome::Failed(format!("step {i}: {why}"));
@@ -307,8 +345,7 @@ fn outcome(r: Result<(), String>) -> Outcome {
     r.map_or_else(Outcome::Failed, |()| Outcome::Passed)
 }
 
-async fn read(store: &dyn Store, step: &Value) -> Result<(), String> {
-    let name = step["get"].as_str().unwrap();
+async fn read(store: &dyn Store, name: &str, step: &Value) -> Result<(), String> {
     let options = GetOptions {
         fresh: step["fresh"] == true,
         timeout: step["limitMs"].as_u64().map(Duration::from_millis),
@@ -418,6 +455,12 @@ async fn openbao() {
     run("openbao").await;
 }
 
+#[cfg(feature = "aws-secrets-manager")]
+#[tokio::test]
+async fn aws_secrets_manager() {
+    run("aws-secrets-manager").await;
+}
+
 /// A real Vault or OpenBao in Docker for the `vault` provider's cases.
 #[cfg(feature = "vault")]
 mod vault {
@@ -429,8 +472,8 @@ mod vault {
 
     use reqwest::{Client, Method};
     use serde_json::{Value, json};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::{TcpListener, TcpStream};
+
+    use super::stand_in::{Request, free_port, serve};
 
     const ROOT_TOKEN: &str = "SENTINEL-token-root";
 
@@ -841,11 +884,6 @@ mod vault {
         pem
     }
 
-    fn free_port() -> u16 {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    }
-
     /// A service-account token with the claims the Kubernetes method reads. The
     /// store checks it with the TokenReview stand-in, not by its signature.
     fn fake_jwt() -> String {
@@ -875,16 +913,223 @@ mod vault {
         out
     }
 
+    /// Passes a request on to the store and gives back its answer.
+    async fn forward(http: &Client, upstream: &str, req: Request) -> (u16, String) {
+        let method = Method::from_bytes(req.method.as_bytes()).unwrap();
+        let mut out = http.request(method, format!("{upstream}{}", req.path));
+        if let Some(token) = req.token {
+            out = out.header("X-Vault-Token", token);
+        }
+        let resp = out.body(req.body).send().await.unwrap();
+        (resp.status().as_u16(), resp.text().await.unwrap())
+    }
+}
+
+/// AWS Emulator for the aws-secrets-manager provider's cases. scripts/test-rust
+/// starts it and sets the SDK's own settings: AWS_ENDPOINT_URL, its credentials
+/// file, AWS_REGION, and AWS_CA_BUNDLE, the emulator's certificate authority.
+#[cfg(feature = "aws-secrets-manager")]
+mod aws {
+    use std::sync::Mutex;
+
+    use aws_config::BehaviorVersion;
+    use aws_sdk_secretsmanager::Client;
+    use aws_sdk_secretsmanager::primitives::Blob;
+    use aws_smithy_http_client::tls::rustls_provider::CryptoMode;
+    use aws_smithy_http_client::tls::{Provider, TlsContext, TrustStore};
+    use aws_smithy_runtime_api::client::http::{
+        HttpClient as _, HttpConnector, HttpConnectorFuture, SharedHttpConnector, http_client_fn,
+    };
+    use aws_smithy_runtime_api::client::orchestrator::HttpRequest;
+    use kleidouchos::aws_secrets_manager::HttpClient;
+    use serde_json::{Value, json};
+
+    use super::stand_in::{free_port, serve};
+
+    /// Whether AWS Emulator is there. Only KLEIDOUCHOS_NO_DOCKER lets it be missing.
+    pub fn emulator() -> bool {
+        let there = std::env::var_os("AWS_ENDPOINT_URL").is_some();
+        assert!(
+            there || std::env::var_os("KLEIDOUCHOS_NO_DOCKER").is_some(),
+            "AWS_ENDPOINT_URL is not set: run scripts/test-rust, which starts AWS Emulator"
+        );
+        there
+    }
+
+    // A sync caller may run each read on a runtime of its own: neither the SDK's
+    // settings, loaded on the first read, nor a pooled connection may outlive the
+    // runtime that made them.
+    #[test]
+    fn a_store_serves_reads_from_separate_runtimes() {
+        if !emulator() {
+            return;
+        }
+        let runtime = || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+        };
+        let name = format!("rust-{}-separate-runtimes/myapp/db", std::process::id());
+        runtime().block_on(async {
+            let create = admin().await.create_secret().name(&name);
+            create
+                .secret_string(r#"{"username":"app"}"#)
+                .send()
+                .await
+                .unwrap();
+        });
+        let config = kleidouchos::Config::new(json!({ "provider": "aws-secrets-manager" }));
+        let store = kleidouchos::open(config.with("httpClient", trusting())).unwrap();
+        for _ in 0..5 {
+            let secret = runtime()
+                .block_on(store.get(&name, kleidouchos::GetOptions::default()))
+                .unwrap();
+            assert_eq!(secret.fields().unwrap()["username"], "app");
+        }
+    }
+
+    /// One case's view of the emulator: its own name prefix, the HTTP client the
+    /// provider is given, and the names it seeded.
+    pub struct Fixture {
+        prefix: String,
+        admin: Client,
+        /// Trusts the emulator's certificate authority; for a fault, sends every
+        /// request to a stand-in of the case's own instead.
+        pub client: HttpClient,
+        seeded: Mutex<Vec<String>>,
+    }
+
+    impl Fixture {
+        pub async fn new(case: &Value, index: usize) -> Fixture {
+            let client = match case["store"].as_str() {
+                Some("down") => to(free_port()),
+                Some("hangs") => to(serve(|_| std::future::pending()).await),
+                Some("errors") => {
+                    let error = r#"{"__type":"InternalServiceError","message":"SENTINEL-value"}"#;
+                    to(serve(|_| std::future::ready((500, error.to_owned()))).await)
+                }
+                _ => trusting(),
+            };
+            Fixture {
+                // The emulator cannot recreate a name an earlier case deleted.
+                prefix: format!("rust-{}-{index}/", std::process::id()),
+                admin: admin().await,
+                client,
+                seeded: Mutex::new(Vec::new()),
+            }
+        }
+
+        pub fn qualify(&self, name: &str) -> String {
+            match name {
+                "" => String::new(),
+                _ => format!("{}{name}", self.prefix),
+            }
+        }
+
+        /// Text is kept as a SecretString, anything else as a SecretBinary.
+        pub async fn set(&self, name: &str, value: Vec<u8>) {
+            let name = self.qualify(name);
+            let text = std::str::from_utf8(&value)
+                .ok()
+                .filter(|t| !t.chars().any(|c| c < ' ' && !"\n\r\t".contains(c)))
+                .map(str::to_owned);
+            let binary = text.is_none().then(|| Blob::new(value));
+            if self.seeded.lock().unwrap().contains(&name) {
+                let put = self.admin.put_secret_value().secret_id(&name);
+                let put = put.set_secret_string(text).set_secret_binary(binary);
+                put.send().await.unwrap();
+            } else {
+                let create = self.admin.create_secret().name(&name);
+                let create = create.set_secret_string(text).set_secret_binary(binary);
+                create.send().await.unwrap();
+                self.seeded.lock().unwrap().push(name);
+            }
+        }
+
+        /// Schedules the secret for deletion, with the default recovery window.
+        pub async fn delete(&self, name: &str) {
+            let delete = self.admin.delete_secret().secret_id(self.qualify(name));
+            delete.send().await.unwrap();
+        }
+
+        /// Deletes what the case seeded, without a recovery window.
+        pub async fn clean(&self) {
+            let seeded = std::mem::take(&mut *self.seeded.lock().unwrap());
+            for name in seeded {
+                let delete = self.admin.delete_secret().secret_id(name);
+                let _ = delete.force_delete_without_recovery(true).send().await;
+            }
+        }
+    }
+
+    /// A client of the test's own, which seeds and deletes secrets.
+    async fn admin() -> Client {
+        let loader = aws_config::defaults(BehaviorVersion::latest()).http_client(trusting());
+        Client::new(&loader.load().await)
+    }
+
+    /// An HTTP client that trusts the emulator's certificate authority, as the
+    /// SDK does not read AWS_CA_BUNDLE.
+    fn trusting() -> HttpClient {
+        let ca = std::env::var_os("AWS_CA_BUNDLE").expect("AWS_CA_BUNDLE is set");
+        let trust = TrustStore::empty().with_pem_certificate(std::fs::read(ca).unwrap());
+        let tls = TlsContext::builder()
+            .with_trust_store(trust)
+            .build()
+            .unwrap();
+        aws_smithy_http_client::Builder::new()
+            .tls_provider(Provider::Rustls(CryptoMode::AwsLc))
+            .tls_context(tls)
+            .build_https()
+    }
+
+    /// An HTTP client that sends every request to a stand-in on `port` of
+    /// 127.0.0.1, whatever endpoint the SDK's settings name.
+    fn to(port: u16) -> HttpClient {
+        let inner = trusting();
+        http_client_fn(move |settings, components| {
+            SharedHttpConnector::new(To(port, inner.http_connector(settings, components)))
+        })
+    }
+
+    #[derive(Debug)]
+    struct To(u16, SharedHttpConnector);
+
+    impl HttpConnector for To {
+        fn call(&self, mut request: HttpRequest) -> HttpConnectorFuture {
+            request
+                .set_uri(format!("http://127.0.0.1:{}/", self.0))
+                .unwrap();
+            self.1.call(request)
+        }
+    }
+}
+
+/// Servers of the tests' own, standing in for a store or putting one in a fault.
+#[cfg(any(feature = "vault", feature = "aws-secrets-manager"))]
+mod stand_in {
+    use std::sync::Arc;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    pub fn free_port() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    #[cfg_attr(not(feature = "vault"), allow(dead_code))] // only the vault stand-ins read it
     pub struct Request {
-        method: String,
-        path: String,
-        token: Option<String>,
-        body: Vec<u8>,
+        pub method: String,
+        pub path: String,
+        pub token: Option<String>,
+        pub body: Vec<u8>,
     }
 
     /// Serves HTTP/1.1 on a free port of 127.0.0.1, one request per connection,
     /// each answered with `answer`'s status and JSON, and gives the port.
-    async fn serve<F, A>(answer: F) -> u16
+    pub async fn serve<F, A>(answer: F) -> u16
     where
         F: Fn(Request) -> A + Send + Sync + 'static,
         A: Future<Output = (u16, String)> + Send + 'static,
@@ -941,16 +1186,5 @@ mod vault {
             token: header("x-vault-token"),
             body,
         })
-    }
-
-    /// Passes a request on to the store and gives back its answer.
-    async fn forward(http: &Client, upstream: &str, req: Request) -> (u16, String) {
-        let method = Method::from_bytes(req.method.as_bytes()).unwrap();
-        let mut out = http.request(method, format!("{upstream}{}", req.path));
-        if let Some(token) = req.token {
-            out = out.header("X-Vault-Token", token);
-        }
-        let resp = out.body(req.body).send().await.unwrap();
-        (resp.status().as_u16(), resp.text().await.unwrap())
     }
 }
