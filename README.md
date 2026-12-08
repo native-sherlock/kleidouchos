@@ -11,14 +11,17 @@
   <a href="https://github.com/native-sherlock/kleidouchos/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/native-sherlock/kleidouchos/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://www.npmjs.com/package/kleidouchos"><img alt="npm" src="https://img.shields.io/npm/v/kleidouchos.svg"></a>
   <a href="https://pkg.go.dev/github.com/native-sherlock/kleidouchos/go"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/native-sherlock/kleidouchos/go.svg"></a>
+  <a href="https://crates.io/crates/kleidouchos"><img alt="crates.io" src="https://img.shields.io/crates/v/kleidouchos.svg"></a>
+  <a href="https://docs.rs/kleidouchos"><img alt="docs.rs" src="https://docs.rs/kleidouchos/badge.svg"></a>
+  <a href="https://pypi.org/project/kleidouchos/"><img alt="PyPI" src="https://img.shields.io/pypi/v/kleidouchos.svg"></a>
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-blue.svg"></a>
 </p>
 
 Your code asks for a secret by name. Plain configuration says which store to ask. Moving from one store to another changes the configuration, not the code.
 
 - **Stores:** HashiCorp Vault and OpenBao, AWS Secrets Manager, a folder of files, and an in-memory store for tests. Another store is one provider away.
-- **TypeScript and Go**, built to one [specification](docs/specification.md) and tested against the same [conformance cases](conformance/).
-- **No dependency you do not use.** Each provider is its own import path (or Go module), so the Vault provider never pulls in the AWS SDK.
+- **TypeScript, Go, Rust and Python**, built to one [specification](docs/specification.md) and tested against the same [conformance cases](conformance/).
+- **No dependency you do not use.** Each provider is its own import path, Go module, Rust feature or Python extra, so the Vault provider never pulls in the AWS SDK.
 - **Reads only**, with typed errors you can tell apart without reading messages, and no secret value or token in any error or log line.
 
 ## Install
@@ -30,9 +33,15 @@ bun add kleidouchos        # or: npm install kleidouchos
 # Go
 go get github.com/native-sherlock/kleidouchos/go
 go get github.com/native-sherlock/kleidouchos/go/aws-secrets-manager   # only for AWS Secrets Manager
+
+# Rust
+cargo add kleidouchos --features vault   # features: vault, aws-secrets-manager
+
+# Python
+uv add 'kleidouchos[vault]'              # or: pip install; extras: vault, aws
 ```
 
-TypeScript is ESM only, on Node 22 and newer and on Bun 1.4 and newer. Go is 1.26 and newer.
+TypeScript is ESM only, on Node 22 and newer and on Bun 1.4 and newer. Go is 1.26 and newer. Rust is 1.100 and newer, on tokio; its two features need a C compiler to build (rustls with aws-lc-rs). Python is 3.15 and newer, on asyncio.
 
 ## Quick start
 
@@ -74,6 +83,34 @@ secret, err := store.Get(ctx, "myapp/db", nil)
 fields, err := secret.Fields() // map[string]string
 ```
 
+**Rust**, with the feature `vault`
+
+```rust
+use kleidouchos::{Config, GetOptions, open};
+use serde_json::json;
+
+let store = open(Config::new(json!({
+    "provider": "vault",
+    "address": "https://vault.example:8200",
+    "auth": { "method": "kubernetes", "role": "myapp", "tokenFile": "/var/run/secrets/vault/token" },
+})))?;
+let fields = store.get("myapp/db", GetOptions::default()).await?.fields()?; // HashMap<String, String>
+```
+
+**Python**, with the extra `vault`
+
+```python
+import kleidouchos
+import kleidouchos.vault  # registers the provider "vault", also named "openbao"
+
+store = kleidouchos.open({
+    "provider": "vault",
+    "address": "https://vault.example:8200",
+    "auth": {"method": "kubernetes", "role": "myapp", "tokenFile": "/var/run/secrets/vault/token"},
+})
+fields = (await store.get("myapp/db")).fields()  # dict[str, str]
+```
+
 ### Changing the store
 
 The configuration is plain data (a JSON object), so it can come from environment variables, a file or a service. The code above stays as it is:
@@ -102,7 +139,7 @@ Every error is one of `not_found`, `denied`, `unavailable`, `invalid_value`, `un
 ## Documentation
 
 - [Specification](docs/specification.md): reading, errors, configuration and every provider.
-- [Conformance cases](conformance/README.md): the data both languages run.
+- [Conformance cases](conformance/README.md): the data every language runs.
 
 ## Development
 
