@@ -2,7 +2,7 @@
 
 *Kleidouchos* (κλειδοῦχος, "key-holder") is Hecate's epithet as the keeper of keys.
 
-kleidouchos reads secrets through one small interface, whichever store holds them: OpenBao or Vault, AWS Secrets Manager, a folder of files, or a store you add yourself. Your code asks for a secret by name; plain configuration says which store to ask. Moving to another store changes the configuration, not the code.
+kleidouchos reads secrets through one small interface, whichever store holds them: OpenBao or Vault, AWS Secrets Manager, a folder of files, or another store registered as a provider. Your code asks for a secret by name; plain configuration says which store to ask. Moving to another store changes the configuration, not the code.
 
 **Status: design only.** Nothing is built yet. This README is the specification both languages are built from. The repository is private and has no licence yet, so all rights are reserved until one is chosen.
 
@@ -67,9 +67,9 @@ No error, log line or message ever holds a secret's value or a token.
 
 ### Configuration
 
-The configuration is plain data, a JSON object, so it can come from anywhere: environment variables, a file, or a document another service hands out. `provider` picks the provider; the other settings are the provider's own.
+The configuration is plain data, a JSON object, so it can come from environment variables, a file or a service's response. `provider` picks the provider; the other settings are the provider's own.
 
-`register(id, factory)` adds a provider, so anyone can support another store without changing kleidouchos.
+`register(id, factory)` adds a provider, so another store can be supported without changing kleidouchos.
 
 ### Providers in version 1
 
