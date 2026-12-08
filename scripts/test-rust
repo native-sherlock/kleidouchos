@@ -1,0 +1,7 @@
+#!/bin/sh
+# Rust: format, lint and tests, with every feature on.
+set -eu
+cd "$(dirname "$0")/../rust"
+cargo fmt --check
+cargo clippy --all-targets --all-features --locked -- -D warnings
+cargo test --all-features --locked

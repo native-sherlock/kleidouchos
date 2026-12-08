@@ -1,6 +1,7 @@
 #!/bin/sh
-# Runs everything: both languages. Provider stores join as their slices land.
+# Runs everything: every language, each provider against its store.
 set -eu
 d="$(dirname "$0")"
 "$d/test-ts"
 "$d/test-go"
+"$d/test-rust"

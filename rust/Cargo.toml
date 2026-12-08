@@ -1,0 +1,8 @@
+[package]
+name = "kleidouchos"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Read secrets through one small interface, from the store your configuration names."
+license = "MIT"
+repository = "https://github.com/native-sherlock/kleidouchos"
