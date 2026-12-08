@@ -1,0 +1,110 @@
+{
+  "cases": [
+    {
+      "name": "bytes returns the value as stored",
+      "providers": ["vault", "aws-secrets-manager", "file", "memory"],
+      "covers": ["bytes"],
+      "seed": { "myapp/text": "SENTINEL-value plain text" },
+      "steps": [
+        {
+          "get": "myapp/text",
+          "expect": { "bytes": "SENTINEL-value plain text" }
+        }
+      ]
+    },
+    {
+      "name": "bytes returns binary as stored",
+      "providers": ["aws-secrets-manager", "file", "memory"],
+      "covers": ["bytes"],
+      "seed": { "myapp/bin": { "base64": "AAECAw==" } },
+      "steps": [{ "get": "myapp/bin", "expect": { "base64": "AAECAw==" } }]
+    },
+    {
+      "name": "fields returns an object of strings",
+      "providers": ["vault", "aws-secrets-manager", "file", "memory"],
+      "covers": ["fields:object"],
+      "seed": {
+        "myapp/db": "{\"username\":\"app\",\"password\":\"SENTINEL-value\"}"
+      },
+      "steps": [
+        {
+          "get": "myapp/db",
+          "expect": {
+            "fields": { "username": "app", "password": "SENTINEL-value" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "fields on a value that is not an object is invalid_value",
+      "providers": ["aws-secrets-manager", "file", "memory"],
+      "covers": [
+        "fields:non-object",
+        "error:invalid_value",
+        "no-secret-in-errors"
+      ],
+      "seed": {
+        "myapp/text": "SENTINEL-value plain text",
+        "myapp/list": "[\"SENTINEL-value\"]",
+        "myapp/number": "42"
+      },
+      "steps": [
+        { "get": "myapp/text", "expect": { "fieldsError": "invalid_value" } },
+        { "get": "myapp/list", "expect": { "fieldsError": "invalid_value" } },
+        { "get": "myapp/number", "expect": { "fieldsError": "invalid_value" } }
+      ]
+    },
+    {
+      "name": "fields with a field that is not a string is invalid_value",
+      "providers": ["aws-secrets-manager", "file", "memory"],
+      "covers": [
+        "fields:non-string-field",
+        "error:invalid_value",
+        "no-secret-in-errors"
+      ],
+      "seed": {
+        "myapp/number": "{\"username\":\"app\",\"port\":5432}",
+        "myapp/nested": "{\"username\":\"app\",\"extra\":{\"password\":\"SENTINEL-value\"}}",
+        "myapp/null": "{\"username\":null}"
+      },
+      "steps": [
+        { "get": "myapp/number", "expect": { "fieldsError": "invalid_value" } },
+        { "get": "myapp/nested", "expect": { "fieldsError": "invalid_value" } },
+        { "get": "myapp/null", "expect": { "fieldsError": "invalid_value" } }
+      ]
+    },
+    {
+      "name": "fields on an empty object is an empty map, not an error",
+      "providers": ["aws-secrets-manager", "file", "memory"],
+      "covers": ["fields:object"],
+      "seed": { "myapp/empty": "{}" },
+      "steps": [{ "get": "myapp/empty", "expect": { "fields": {} } }]
+    },
+    {
+      "name": "a name the store does not hold is not_found",
+      "providers": ["vault", "aws-secrets-manager", "file", "memory"],
+      "covers": ["error:not_found"],
+      "steps": [{ "get": "myapp/missing", "expect": { "error": "not_found" } }]
+    },
+    {
+      "name": "a name the store does not accept is not_found",
+      "providers": ["vault", "aws-secrets-manager", "file", "memory"],
+      "covers": ["error:not_found"],
+      "steps": [
+        { "get": "", "expect": { "error": "not_found" } },
+        { "get": "myapp/db?x=1", "expect": { "error": "not_found" } }
+      ]
+    },
+    {
+      "name": "no cache by default: a changed value is seen at once",
+      "providers": ["vault", "aws-secrets-manager", "file", "memory"],
+      "covers": ["no-cache"],
+      "seed": { "myapp/text": "SENTINEL-value one" },
+      "steps": [
+        { "get": "myapp/text", "expect": { "bytes": "SENTINEL-value one" } },
+        { "set": { "myapp/text": "SENTINEL-value two" } },
+        { "get": "myapp/text", "expect": { "bytes": "SENTINEL-value two" } }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,93 @@
+{
+  "cases": [
+    {
+      "name": "openbao opens the same provider as vault",
+      "providers": ["vault", "openbao"],
+      "covers": ["openbao-alias"],
+      "config": { "provider": "openbao" },
+      "seed": { "myapp/db": "{\"username\":\"app\"}" },
+      "steps": [
+        { "get": "myapp/db", "expect": { "fields": { "username": "app" } } }
+      ]
+    },
+    {
+      "name": "vault signs in with a token",
+      "providers": ["vault", "openbao"],
+      "covers": ["vault:auth-token"],
+      "config": { "auth": { "method": "token" } },
+      "seed": { "myapp/db": "{\"username\":\"app\"}" },
+      "steps": [
+        { "get": "myapp/db", "expect": { "fields": { "username": "app" } } }
+      ]
+    },
+    {
+      "name": "vault signs in with the kubernetes method",
+      "providers": ["vault", "openbao"],
+      "covers": ["vault:auth-kubernetes"],
+      "config": { "auth": { "method": "kubernetes" } },
+      "seed": { "myapp/db": "{\"username\":\"app\"}" },
+      "steps": [
+        {
+          "get": "myapp/db",
+          "expect": { "fields": { "username": "app" }, "signins": 1 }
+        }
+      ]
+    },
+    {
+      "name": "a refused token leads to one fresh sign-in",
+      "providers": ["vault", "openbao"],
+      "covers": ["vault:one-fresh-sign-in"],
+      "config": { "auth": { "method": "kubernetes" } },
+      "seed": { "myapp/db": "{\"username\":\"app\"}" },
+      "steps": [
+        {
+          "get": "myapp/db",
+          "expect": { "fields": { "username": "app" }, "signins": 1 }
+        },
+        { "revoke_token": true },
+        {
+          "get": "myapp/db",
+          "expect": { "fields": { "username": "app" }, "signins": 2 }
+        }
+      ]
+    },
+    {
+      "name": "concurrent reads after a refused token share one sign-in",
+      "providers": ["vault", "openbao"],
+      "covers": ["vault:shared-sign-in"],
+      "config": { "auth": { "method": "kubernetes" } },
+      "seed": { "myapp/db": "{\"username\":\"app\"}" },
+      "steps": [
+        {
+          "get": "myapp/db",
+          "expect": { "fields": { "username": "app" }, "signins": 1 }
+        },
+        { "revoke_token": true },
+        {
+          "get": "myapp/db",
+          "concurrent": 10,
+          "expect": { "fields": { "username": "app" }, "signins": 2 }
+        }
+      ]
+    },
+    {
+      "name": "vault reads from a mount other than secret",
+      "providers": ["vault", "openbao"],
+      "covers": ["vault:mount"],
+      "config": { "mount": "kv" },
+      "seed": { "myapp/db": "{\"username\":\"app\"}" },
+      "steps": [
+        { "get": "myapp/db", "expect": { "fields": { "username": "app" } } }
+      ]
+    },
+    {
+      "name": "vault fields on a secret with a non-string field is invalid_value",
+      "providers": ["vault", "openbao"],
+      "covers": ["fields:non-string-field", "error:invalid_value"],
+      "seed": { "myapp/db": "{\"username\":\"app\",\"port\":5432}" },
+      "steps": [
+        { "get": "myapp/db", "expect": { "fieldsError": "invalid_value" } }
+      ]
+    }
+  ]
+}

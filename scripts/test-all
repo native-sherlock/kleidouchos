@@ -3,5 +3,5 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-(cd ts && bun install --frozen-lockfile && bun run lint)
+(cd ts && bun install --frozen-lockfile && bun run lint && bun test)
 (cd go && gofmt -l . | (! grep .) && go vet ./... && go test ./...)

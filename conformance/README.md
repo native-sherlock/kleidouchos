@@ -1,0 +1,36 @@
+# Conformance cases
+
+Data, not code: both languages read every `*.json` here and run each case against each provider it lists. A provider is not released until it passes the cases that name it.
+
+A file is `{ "cases": [...] }`. A case has:
+
+| Field        | Meaning                                                                                                                                                                                                                            |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`       | Unique across all files                                                                                                                                                                                                            |
+| `providers`  | Provider ids the case runs against: `vault`, `openbao`, `aws-secrets-manager`, `file`, `memory`                                                                                                                                    |
+| `covers`     | Tags naming the rule of the specification the case checks                                                                                                                                                                          |
+| `config`     | Settings merged over the harness's own for the provider (the provider id, the store's address, the directory), so a case names only what it changes. `null` removes a setting                                                      |
+| `seed`       | Secrets put in the store before the case: name to a string, or `{ "base64": "..." }` for bytes                                                                                                                                     |
+| `store`      | Optional fault the store is put in: `refuses` (answers `denied`-worthy refusals even after a fresh sign-in), `errors` (answers with an error of its own), `down` (cannot be reached), `hangs` (accepts the call and never answers) |
+| `cached`     | Optional `{ "ttlMs": n }`: reads go through `cached(store, ttl)`                                                                                                                                                                   |
+| `expectOpen` | For a case that fails in `open`: `{ "error": kind }`. No `steps` then                                                                                                                                                              |
+| `steps`      | Run in order                                                                                                                                                                                                                       |
+
+A step is one of:
+
+- `{ "get": name, "fresh"?: true, "signal"?: "cancelled", "concurrent"?: n, "expect": ... }`. `signal: "cancelled"` cancels the caller's context or `AbortSignal` before the read. `concurrent: n` makes `n` reads at once; each must meet `expect`.
+- `{ "set": { name: value } }`: changes the store between reads.
+- `{ "revoke_token": true }`: makes the store refuse the token the provider holds, as if it had expired.
+
+`expect` is one of:
+
+- `{ "bytes": "..." }` (or `{ "base64": "..." }`): `bytes()` equals it.
+- `{ "fields": { ... } }`: `fields()` equals it.
+- `{ "error": kind }`: the call fails with that error kind. `fields()` errors are on the step that calls it: `{ "get": name, "expect": { "fieldsError": kind } }`.
+- `{ "stopped": true, "elapsedMs"?: { "min": n, "max": n } }`: the read ended without a secret because it was cancelled or timed out. The specification names no error kind for this, so the harness checks the language's own (`context.Canceled` or `DeadlineExceeded` in Go, an `AbortError` or `TimeoutError` in TypeScript).
+
+Any `expect` may add `signins: n`, the number of sign-ins the store saw since the case began.
+
+Every case that expects an error also checks that neither the error's message nor anything logged holds a seeded value or a token; the values here are the marker `SENTINEL-value` and tokens that begin with `SENTINEL-token`. `no-secret-in-errors` cases make this the point of the case.
+
+Values and tokens here are made up and never real.

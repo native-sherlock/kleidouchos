@@ -1,0 +1,85 @@
+{
+  "cases": [
+    {
+      "name": "cached serves a read from the cache within its ttl",
+      "providers": ["file", "memory"],
+      "covers": ["cached"],
+      "cached": { "ttlMs": 60000 },
+      "seed": { "myapp/db": "SENTINEL-value one" },
+      "steps": [
+        { "get": "myapp/db", "expect": { "bytes": "SENTINEL-value one" } },
+        { "set": { "myapp/db": "SENTINEL-value two" } },
+        { "get": "myapp/db", "expect": { "bytes": "SENTINEL-value one" } }
+      ]
+    },
+    {
+      "name": "fresh skips the cache and refreshes it",
+      "providers": ["file", "memory"],
+      "covers": ["fresh", "cached"],
+      "cached": { "ttlMs": 60000 },
+      "seed": { "myapp/db": "SENTINEL-value one" },
+      "steps": [
+        { "get": "myapp/db", "expect": { "bytes": "SENTINEL-value one" } },
+        { "set": { "myapp/db": "SENTINEL-value two" } },
+        {
+          "get": "myapp/db",
+          "fresh": true,
+          "expect": { "bytes": "SENTINEL-value two" }
+        },
+        { "get": "myapp/db", "expect": { "bytes": "SENTINEL-value two" } }
+      ]
+    },
+    {
+      "name": "cached does not keep an error",
+      "providers": ["file", "memory"],
+      "covers": ["cached"],
+      "cached": { "ttlMs": 60000 },
+      "steps": [
+        { "get": "myapp/db", "expect": { "error": "not_found" } },
+        { "set": { "myapp/db": "SENTINEL-value" } },
+        { "get": "myapp/db", "expect": { "bytes": "SENTINEL-value" } }
+      ]
+    },
+    {
+      "name": "a cancelled caller stops the read",
+      "providers": ["vault", "aws-secrets-manager", "file", "memory"],
+      "covers": ["cancellation"],
+      "seed": { "myapp/db": "SENTINEL-value" },
+      "steps": [
+        {
+          "get": "myapp/db",
+          "signal": "cancelled",
+          "expect": { "stopped": true }
+        }
+      ]
+    },
+    {
+      "name": "a caller that cancels a read the store never answers stops it",
+      "providers": ["vault", "aws-secrets-manager"],
+      "covers": ["cancellation"],
+      "store": "hangs",
+      "steps": [
+        {
+          "get": "myapp/db",
+          "signal": "cancelled",
+          "expect": { "stopped": true, "elapsedMs": { "min": 0, "max": 2000 } }
+        }
+      ]
+    },
+    {
+      "name": "a read gives up after 10 seconds when the caller set no limit",
+      "providers": ["vault", "aws-secrets-manager"],
+      "covers": ["default-timeout"],
+      "store": "hangs",
+      "steps": [
+        {
+          "get": "myapp/db",
+          "expect": {
+            "stopped": true,
+            "elapsedMs": { "min": 9500, "max": 12000 }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "cases": [
+    {
+      "name": "a name that leads outside dir is not_found",
+      "providers": ["file"],
+      "covers": ["file:outside-dir", "error:not_found"],
+      "seed": { "myapp/db": "SENTINEL-value" },
+      "outside": { "secret-outside": "SENTINEL-value outside" },
+      "steps": [
+        { "get": "../secret-outside", "expect": { "error": "not_found" } },
+        {
+          "get": "myapp/../../secret-outside",
+          "expect": { "error": "not_found" }
+        },
+        { "get": "/etc/hostname", "expect": { "error": "not_found" } }
+      ]
+    },
+    {
+      "name": "a name with .. that stays inside dir is read",
+      "providers": ["file"],
+      "covers": ["file:outside-dir"],
+      "seed": { "myapp/db": "SENTINEL-value" },
+      "steps": [
+        { "get": "myapp/x/../db", "expect": { "bytes": "SENTINEL-value" } }
+      ]
+    },
+    {
+      "name": "fileFor maps a name to a file",
+      "providers": ["file"],
+      "covers": ["file:file-for"],
+      "fileFor": { "myapp/db": "myapp.db" },
+      "seed": { "myapp.db": "SENTINEL-value mapped" },
+      "steps": [
+        { "get": "myapp/db", "expect": { "bytes": "SENTINEL-value mapped" } }
+      ]
+    },
+    {
+      "name": "a mapped path that leads outside dir is not_found",
+      "providers": ["file"],
+      "covers": ["file:outside-dir", "error:not_found"],
+      "fileFor": { "myapp/db": "../secret-outside" },
+      "outside": { "secret-outside": "SENTINEL-value outside" },
+      "steps": [{ "get": "myapp/db", "expect": { "error": "not_found" } }]
+    },
+    {
+      "name": "file reads afresh on every call",
+      "providers": ["file"],
+      "covers": ["file:read-afresh"],
+      "seed": { "myapp/db": "SENTINEL-value one" },
+      "steps": [
+        { "get": "myapp/db", "expect": { "bytes": "SENTINEL-value one" } },
+        { "set": { "myapp/db": "SENTINEL-value two" } },
+        { "get": "myapp/db", "expect": { "bytes": "SENTINEL-value two" } }
+      ]
+    }
+  ]
+}
