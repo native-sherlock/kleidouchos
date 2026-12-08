@@ -140,6 +140,7 @@ Every error is one of `not_found`, `denied`, `unavailable`, `invalid_value`, `un
 
 - [Specification](docs/specification.md): reading, errors, configuration and every provider.
 - [Conformance cases](conformance/README.md): the data every language runs.
+- [Changelog](CHANGELOG.md): what each release changed, and how to upgrade.
 
 ## Development
 

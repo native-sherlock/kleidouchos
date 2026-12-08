@@ -4,7 +4,7 @@ How to work on this repository. What kleidouchos does is in `README.md`, and the
 
 ## What goes here
 
-The code, its tests, the conformance cases, the README, the specification in `docs/` and the logo in `assets/logo/`. Nothing else: no plans, notes or decisions, and no name of a user of the library. The repository may be published.
+The code, its tests, the conformance cases, the README, the changelog, the specification in `docs/` and the logo in `assets/logo/`. Nothing else: no plans, notes or decisions, and no name of a user of the library. The repository may be published.
 
 ## Before changing the code
 
@@ -21,4 +21,4 @@ Read `docs/specification.md`. A change that does not fit it starts with a change
 
 ## Commits
 
-Commit each independently tested slice with its tests and docs, and push it. Use a short imperative subject. In the body, give the reason and the verification command with its outcome. For a fix, include the root cause and the regression evidence. Omit co-author trailers.
+Commit each independently tested slice with its tests and docs, and push it. A change a user can see gets a line in `CHANGELOG.md`, under the next version, in the same commit; a release dates its section. Use a short imperative subject. In the body, give the reason and the verification command with its outcome. For a fix, include the root cause and the regression evidence. Omit co-author trailers.

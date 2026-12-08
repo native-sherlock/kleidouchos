@@ -1,0 +1,57 @@
+# Changelog
+
+Every language is released at the same version, and one version means the same behaviour everywhere: the [specification](docs/specification.md) at that version, checked by the [conformance cases](conformance/). Below 1.0, a minor version can change behaviour; a patch version only fixes it.
+
+## 0.2.0 (2026-12-08)
+
+### Added
+
+- **Rust:** the crate [`kleidouchos`](https://crates.io/crates/kleidouchos), async on tokio. `file` and `memory` are always in; `vault` and `aws-secrets-manager` are features, off by default.
+- **Python:** the package [`kleidouchos`](https://pypi.org/project/kleidouchos/), async on asyncio, typed. `kleidouchos.vault` needs the extra `vault`, and `kleidouchos.aws_secrets_manager` the extra `aws`.
+
+### Changed
+
+The four languages now behave alike wherever the specification had left a choice open, and a conformance case checks each rule. Go and TypeScript code written for 0.1.0 sees these differences:
+
+**Both**
+
+- An empty name is `not_found` from every provider, before the provider sees it. In Go, `memory` used to return a value stored under `""`.
+- A `file` name holding a NUL byte is `not_found`. It was `unavailable`.
+- `vault` refuses, as `invalid_config` when the store is opened, an `address` with a query or a fragment (even an empty `?` or `#`), and a `mount` with an empty, `.` or `..` part.
+- Reads waiting for a shared `vault` sign-in each keep their own deadline or signal. In Go, a waiting read used to wait for the sign-in however long it took. In TypeScript, a cancelled read that was signing in used to fail every read waiting for it; now one of them signs in instead.
+
+**Go**
+
+- `Register` with an id that is already registered replaces the provider, a built-in's too, so a test can put its own in its place. It used to panic.
+- `Secret.Fields()` on a value that is not valid UTF-8 is `invalid_value`. It used to replace the bad bytes with U+FFFD.
+- `vault` and `aws-secrets-manager`: an `httpClient` that is not a non-nil `*http.Client` is `invalid_config`. It used to be ignored.
+- The module `go/aws-secrets-manager` requires the core module at v0.2.0.
+
+**TypeScript**
+
+- `memory`'s map is named `values`, as in the other languages, and without it the store is empty. `secrets`, its old name, is still accepted.
+- `file`: a `dir` that cannot be reached is `unavailable`. A missing one was `not_found`, and one that may not be searched was `denied`.
+- `vault` drops a `/` at either end of `mount`, as Go did.
+- `aws-secrets-manager`: `SecretString` wins over `SecretBinary` when a secret has both. It was the other way round.
+- `aws-secrets-manager`: no credentials to sign the call with is `unavailable`. It was `denied`, which now means only that the store refused the caller.
+
+**Specification**
+
+- What `bytes()` gives on `vault`, which holds fields rather than a value, is not specified; nor is a symlink in `dir` that leaves it and comes back in.
+
+### Upgrading from 0.1.0
+
+- Code that tells errors apart by kind: a missing `dir`, a NUL byte in a name, and missing AWS credentials now come back as the kinds above.
+- Go tests that registered a provider twice to replace it, recovering from the panic, can now simply register it again.
+- TypeScript code that builds a `memory` store with `secrets` keeps working; `values` is the name to use from now on.
+- A `vault` configuration that `open` now refuses never worked as written: a query or fragment in `address` swallowed the path each read appends, and a dot part in `mount` read another mount.
+
+## 0.1.0 (2026-12-08)
+
+The first release: TypeScript on [npm](https://www.npmjs.com/package/kleidouchos) and the Go modules [`go`](https://pkg.go.dev/github.com/native-sherlock/kleidouchos/go) and [`go/aws-secrets-manager`](https://pkg.go.dev/github.com/native-sherlock/kleidouchos/go/aws-secrets-manager).
+
+- One interface, `get(name)` giving a secret's `bytes()` or `fields()`, over the store a plain configuration names.
+- Providers: `vault`, also accepted as `openbao`, signing in with a token or the Kubernetes method; `aws-secrets-manager`; `file`; and `memory`, for tests. Others are added with `register`.
+- Six error kinds a caller can tell apart, and no secret value or token in any error or log line.
+- A read stops when the caller cancels it, and after 10 seconds unless the caller sets its own limit.
+- `cached(store, ttl)`, which `fresh` always passes through.
