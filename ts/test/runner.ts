@@ -139,7 +139,7 @@ async function run(c: Case, fx: Fixture, logs: string[]) {
     else if (step.get !== undefined) {
       const { get: name, expect = {} } = step;
       const once = async () => {
-        const t0 = Date.now();
+        const t0 = performance.now();
         const signal =
           step.signal === "cancelled"
             ? AbortSignal.abort()
@@ -181,7 +181,7 @@ async function run(c: Case, fx: Fixture, logs: string[]) {
           assertNoSecret(err, logs);
           if (expect.stopped) {
             assert.match((err as Error).name, /^(AbortError|TimeoutError)$/);
-            const ms = Date.now() - t0;
+            const ms = performance.now() - t0;
             if (expect.elapsedMs) {
               assert.ok(ms >= expect.elapsedMs.min, `stopped after ${ms}ms`);
               assert.ok(ms <= expect.elapsedMs.max, `stopped after ${ms}ms`);

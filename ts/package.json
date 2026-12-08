@@ -23,7 +23,7 @@
   },
   "scripts": {
     "lint": "biome check . && tsc --noEmit",
-    "test": "bun test && node --test test/",
+    "test": "bun test --timeout 30000 && node --test test/",
     "build": "tsc -p tsconfig.build.json",
     "prepack": "bun run build"
   },

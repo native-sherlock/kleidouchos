@@ -154,11 +154,10 @@ function start(which: keyof typeof stores): Promise<string> {
 
 after(() => {
   reviewer?.close();
-  for (const name of containers) {
-    try {
-      execFileSync("docker", ["rm", "-f", name], { stdio: "ignore" });
-    } catch {}
-  }
+  if (containers.length === 0) return;
+  try {
+    execFileSync("docker", ["rm", "-f", ...containers], { stdio: "ignore" });
+  } catch {}
 });
 
 for (const which of ["vault", "openbao"] as const) {

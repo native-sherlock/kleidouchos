@@ -8,5 +8,7 @@ cd "$here/ts"
 
 bun install --frozen-lockfile
 bun run lint
-bun test
+# Bun gives hooks 5 seconds unless --timeout says otherwise (a hook's own option is ignored), and
+# removing the stores' containers can take longer; each test sets its own limit.
+bun test --timeout 30000
 node --test "test/*.test.ts"
