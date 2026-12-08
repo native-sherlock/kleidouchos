@@ -13,6 +13,9 @@ Repository = "https://github.com/native-sherlock/kleidouchos"
 vault = [
     "httpx>=0.29.0",
 ]
+aws = [
+    "boto3>=1.44.20",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]
@@ -26,4 +29,5 @@ dev = [
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
+    "types-boto3[secretsmanager]>=1.44.20",
 ]

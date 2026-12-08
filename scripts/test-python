@@ -1,7 +1,12 @@
 #!/bin/sh
 # Python: lint, format, strict types and tests, on the Python python/.python-version names.
+# The vault and openbao cases start their own containers (see python/tests/test_conformance.py);
+# AWS Emulator is started by aws-emulator and reached through the SDK's own settings.
 set -eu
-cd "$(dirname "$0")/../python"
+here="$(cd "$(dirname "$0")/.." && pwd)"
+. "$here/scripts/aws-emulator"
+
+cd "$here/python"
 uv run --locked ruff check
 uv run --locked ruff format --check
 uv run --locked --all-extras mypy src tests

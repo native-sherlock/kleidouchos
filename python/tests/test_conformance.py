@@ -1,5 +1,6 @@
-"""Runs the cases in ../../conformance against the memory and file providers, and the vault
-provider against a real Vault and a real OpenBao in Docker."""
+"""Runs the cases in ../../conformance against the memory and file providers, the vault
+provider against a real Vault and a real OpenBao in Docker, and the aws-secrets-manager
+provider against AWS Emulator."""
 
 import asyncio
 import base64
@@ -13,14 +14,17 @@ import threading
 import time
 import urllib.request
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+from types_boto3_secretsmanager import SecretsManagerClient
 
 import kleidouchos
+import kleidouchos.aws_secrets_manager
 import kleidouchos.file
 import kleidouchos.memory
 import kleidouchos.vault
@@ -122,6 +126,8 @@ async def run(
     set_values: Setter,
     revoke_token: Callable[[], None] | None = None,
     signins: Callable[[], int] | None = None,
+    delete: Callable[[str], None] | None = None,
+    qualify: Callable[[str], str] = lambda name: name,
 ) -> None:
     try:
         store: Store = kleidouchos.open(config)
@@ -137,24 +143,27 @@ async def run(
             set_values(step["set"])
         elif step.get("revoke_token") and revoke_token:
             revoke_token()
+        elif "delete" in step and delete:
+            delete(step["delete"])
         elif "get" not in step:
             pytest.skip(f"the fixture has no {next(iter(step))}")
         elif "signins" in step["expect"] and signins is None:
             pytest.skip("the store has no sign-ins")
         else:
-            reads = (read(store, step) for _ in range(step.get("concurrent", 1)))
+            name = qualify(step["get"])
+            reads = (read(store, step, name) for _ in range(step.get("concurrent", 1)))
             await asyncio.gather(*reads)
             if signins and "signins" in step["expect"]:
                 assert signins() == step["expect"]["signins"], "sign-ins differ"
 
 
-async def read(store: Store, step: dict[str, Any]) -> None:
+async def read(store: Store, step: dict[str, Any], name: str) -> None:
     expect = step["expect"]
     limit = step.get("limitMs")
     start = time.monotonic()
     task = asyncio.create_task(
         store.get(
-            step["get"],
+            name,
             fresh=step.get("fresh", False),
             timeout=None if limit is None else limit / 1000,
         )
@@ -460,6 +469,130 @@ def test_store_case(
     try:
         config = merge(fx.config, case.get("config", {}))
         asyncio.run(run(case, config, fx.set, fx.revoke_token, fx.signins))
+    finally:
+        fx.close()
+    assert not MARKER.search(caplog.text), "a log line holds a secret"
+
+
+# The aws-secrets-manager provider against AWS Emulator, which scripts/test-python starts. Each
+# case's names take a prefix of its own, since the emulator cannot recreate a deleted name. A
+# fault is a stand-in store of the test's own, which the provider's endpoint hook points at.
+
+
+class StoreError(BaseHTTPRequestHandler):
+    """A store that answers every call with an error of its own."""
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        body = b'{"__type":"InternalServiceError","message":"SENTINEL-value"}'
+        self.send_response(500)
+        self.send_header("Content-Type", "application/x-amz-json-1.1")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+
+@contextmanager
+def unlogged() -> Iterator[None]:
+    """The fixture's own calls carry the values it seeds, which botocore logs at debug level."""
+    logging.disable(logging.DEBUG)
+    try:
+        yield
+    finally:
+        logging.disable(logging.NOTSET)
+
+
+class AwsFixture:
+    """One case's secrets in the emulator, and the stand-in store its fault needs."""
+
+    cases = 0
+
+    def __init__(
+        self,
+        client: SecretsManagerClient,
+        case: Case,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        AwsFixture.cases += 1
+        self.client = client
+        self.prefix = f"case{AwsFixture.cases}-{os.getpid()}/"
+        self.seeded: set[str] = set()
+        self.hangs: socket.socket | None = None
+        self.errors: HTTPServer | None = None
+        endpoint = None
+        match case.get("store"):
+            case "down":
+                endpoint = f"http://127.0.0.1:{free_port()}"
+            case "hangs":
+                # The system accepts the connection; nothing ever reads it or answers.
+                self.hangs = socket.create_server(("127.0.0.1", 0))
+                endpoint = f"http://127.0.0.1:{self.hangs.getsockname()[1]}"
+            case "errors":
+                self.errors = HTTPServer(("127.0.0.1", 0), StoreError)
+                threading.Thread(target=self.errors.serve_forever, daemon=True).start()
+                endpoint = f"http://127.0.0.1:{self.errors.server_port}"
+        if endpoint:
+            monkeypatch.setattr(
+                kleidouchos.aws_secrets_manager, "_endpoint_url", endpoint
+            )
+        self.set(case.get("seed", {}))
+
+    def qualify(self, name: str) -> str:
+        return self.prefix + name if name else name
+
+    def set(self, values: dict[str, Value]) -> None:
+        for name, value in values.items():
+            name = self.qualify(name)
+            with unlogged():
+                if name in self.seeded:
+                    if isinstance(value, str):
+                        self.client.put_secret_value(SecretId=name, SecretString=value)
+                    else:
+                        self.client.put_secret_value(
+                            SecretId=name, SecretBinary=as_bytes(value)
+                        )
+                elif isinstance(value, str):
+                    self.client.create_secret(Name=name, SecretString=value)
+                else:
+                    self.client.create_secret(Name=name, SecretBinary=as_bytes(value))
+            self.seeded.add(name)
+
+    def delete(self, name: str) -> None:
+        """Schedules the secret for deletion, with the default recovery window."""
+        self.client.delete_secret(SecretId=self.qualify(name))
+
+    def close(self) -> None:
+        for name in self.seeded:
+            self.client.delete_secret(SecretId=name, ForceDeleteWithoutRecovery=True)
+        if self.hangs:
+            self.hangs.close()
+        if self.errors:
+            self.errors.shutdown()
+            self.errors.server_close()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(c, id=f"aws-secrets-manager: {c['name']}")
+        for c in CASES
+        if "aws-secrets-manager" in c["providers"]
+    ],
+)
+def test_aws_case(
+    case: Case,
+    secrets_manager: SecretsManagerClient,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    fx = AwsFixture(secrets_manager, case, monkeypatch)
+    try:
+        config = merge({"provider": "aws-secrets-manager"}, case.get("config", {}))
+        asyncio.run(run(case, config, fx.set, delete=fx.delete, qualify=fx.qualify))
     finally:
         fx.close()
     assert not MARKER.search(caplog.text), "a log line holds a secret"
