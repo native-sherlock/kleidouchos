@@ -1,0 +1,5 @@
+#!/bin/sh
+# TypeScript: lint and tests. Owned by the TypeScript work.
+set -eu
+cd "$(dirname "$0")/../ts"
+bun install --frozen-lockfile && bun run lint && bun test

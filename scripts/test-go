@@ -1,0 +1,5 @@
+#!/bin/sh
+# Go: format, vet and tests. Owned by the Go work.
+set -eu
+cd "$(dirname "$0")/../go"
+gofmt -l . | (! grep .) && go vet ./... && go test ./...

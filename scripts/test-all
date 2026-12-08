@@ -1,7 +1,6 @@
 #!/bin/sh
-# Runs everything: lint, then both languages. Provider cases join as their slices land.
+# Runs everything: both languages. Provider stores join as their slices land.
 set -eu
-cd "$(dirname "$0")/.."
-
-(cd ts && bun install --frozen-lockfile && bun run lint && bun test)
-(cd go && gofmt -l . | (! grep .) && go vet ./... && go test ./...)
+d="$(dirname "$0")"
+"$d/test-ts"
+"$d/test-go"
