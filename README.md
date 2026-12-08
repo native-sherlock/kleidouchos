@@ -9,34 +9,34 @@
 
 *Kleidouchos* (κλειδοῦχος, "key-holder") is Hecate's epithet as the keeper of keys.
 
-kleidouchos reads secrets through one small interface, whichever store holds them: OpenBao or Vault, AWS Secrets Manager, a folder of files, or another store registered as a provider. Your code asks for a secret by name; plain configuration says which store to ask. Moving to another store changes the configuration, not the code.
+kleidouchos reads secrets through one small interface, whichever store holds them: HashiCorp Vault (and OpenBao, which keeps Vault's API), AWS Secrets Manager, a folder of files, or another store registered as a provider. Your code asks for a secret by name; plain configuration says which store to ask. Moving to another store changes the configuration, not the code.
 
 **Status: design only.** Nothing is built yet. This README is the specification both languages are built from. kleidouchos is released under the MIT licence (`LICENSE`).
 
 ## An example
 
-An app reads its database login, `myapp/db`, from OpenBao, signing in with its Kubernetes service account. The target API, in TypeScript:
+An app reads its database login, `myapp/db`, from Vault, signing in with its Kubernetes service account. The target API, in TypeScript:
 
 ```ts
 import { open } from "kleidouchos";
-import "kleidouchos/openbao"; // registers the provider "openbao"
+import "kleidouchos/vault"; // registers the provider "vault"
 
 const store = open({
-  provider: "openbao",
-  address: "https://openbao.example:8200",
+  provider: "vault",
+  address: "https://vault.example:8200",
   mount: "secret",
-  auth: { method: "kubernetes", role: "myapp", tokenFile: "/var/run/secrets/openbao/token" },
+  auth: { method: "kubernetes", role: "myapp", tokenFile: "/var/run/secrets/vault/token" },
 });
 
 const { username, password } = (await store.get("myapp/db")).fields();
 ```
 
-On AWS the same app changes only the configuration, to `{ provider: "aws-secrets-manager", region: "eu-west-1" }`, and `store.get("myapp/db")` reads the secret named `myapp/db` there. In development it can be `{ provider: "file", dir: "./secrets" }`, which reads `./secrets/myapp/db`.
+Against OpenBao, only `address` changes. On AWS the same app changes only the configuration, to `{ provider: "aws-secrets-manager", region: "eu-west-1" }`, and `store.get("myapp/db")` reads the secret named `myapp/db` there. In development it can be `{ provider: "file", dir: "./secrets" }`, which reads `./secrets/myapp/db`.
 
 In Go:
 
 ```go
-store, err := kleidouchos.Open(ctx, kleidouchos.Config{"provider": "openbao", "address": "https://openbao.example:8200", ...})
+store, err := kleidouchos.Open(ctx, kleidouchos.Config{"provider": "vault", "address": "https://vault.example:8200", ...})
 secret, err := store.Get(ctx, "myapp/db", nil)
 fields, err := secret.Fields()
 ```
@@ -54,7 +54,7 @@ Both languages follow this section, and one set of conformance cases tests them 
 A `Secret` gives:
 
 - `bytes()`: the value as stored.
-- `fields()`: the value as a map of strings. On OpenBao, the key-value store's own fields; elsewhere, the value parsed as a JSON object. A value that is not an object, or a field that is not a string, is an `invalid_value` error, not an empty map.
+- `fields()`: the value as a map of strings. On Vault and OpenBao, the key-value store's own fields; elsewhere, the value parsed as a JSON object. A value that is not an object, or a field that is not a string, is an `invalid_value` error, not an empty map.
 
 kleidouchos only reads. Writing, deleting and listing are out of version 1.
 
@@ -83,7 +83,7 @@ The configuration is plain data, a JSON object, so it can come from environment 
 
 | `provider` | Settings | Signing in | Where `name` is read |
 |---|---|---|---|
-| `openbao` (Vault too: OpenBao keeps Vault's API) | `address`; `mount`, default `secret` | `auth.method` `kubernetes`, with `role`, `tokenFile` and `path` (default `kubernetes`); or `token`, with `tokenFile`. A token the store refuses as expired leads to one fresh sign-in; concurrent reads share one sign-in | `GET <address>/v1/<mount>/data/<name>`, the key-value store version 2 |
+| `vault`: HashiCorp Vault, and OpenBao, which keeps Vault's API | `address`; `mount`, default `secret` | `auth.method` `kubernetes`, with `role`, `tokenFile` and `path` (default `kubernetes`); or `token`, with `tokenFile`. A token the store refuses as expired leads to one fresh sign-in; concurrent reads share one sign-in | `GET <address>/v1/<mount>/data/<name>`, the key-value store version 2 |
 | `aws-secrets-manager` | `region`, optional: by default the SDK's own (`AWS_REGION`). The SDK's own settings, such as `AWS_ENDPOINT_URL`, apply too | AWS's default credential chain: EKS Pod Identity, IRSA, environment, shared credentials file, instance role | `GetSecretValue` with `SecretId` `name`; `SecretString` or `SecretBinary` as `bytes()` |
 | `file` | `dir`; in code, an optional `fileFor(name)` | none | `<dir>/<fileFor(name)>`, by default `<dir>/<name>`. A name or a mapped path that leads outside `dir`, for example with `..`, is refused as `not_found`. Read afresh on every call, so a mounted Kubernetes Secret's updates are seen |
 | `memory` | in code, a map of names to values | none | The map. For tests |
@@ -92,10 +92,10 @@ The configuration is plain data, a JSON object, so it can come from environment 
 
 ### Rules for every provider
 
-- Using one provider never installs another's dependencies. In TypeScript, kleidouchos is one npm package, `kleidouchos`, with one import path per provider (`kleidouchos/openbao`, `kleidouchos/aws-secrets-manager`, `kleidouchos/file`, `kleidouchos/memory`), and AWS's SDK is an optional peer dependency that only `kleidouchos/aws-secrets-manager` needs. In Go, the core and `openbao`, `file` and `memory` are one module with no dependencies, and `aws-secrets-manager` is a module of its own.
+- Using one provider never installs another's dependencies. In TypeScript, kleidouchos is one npm package, `kleidouchos`, with one import path per provider (`kleidouchos/vault`, `kleidouchos/aws-secrets-manager`, `kleidouchos/file`, `kleidouchos/memory`), and AWS's SDK is an optional peer dependency that only `kleidouchos/aws-secrets-manager` needs. In Go, the core and `vault`, `file` and `memory` are one module with no dependencies, and `aws-secrets-manager` is a module of its own.
 - No cache by default. A caching wrapper, `cached(store, ttl)`, is optional, and `fresh` always passes through it.
 - The HTTP client (Go) or `fetch` (TypeScript) can be supplied, for a private certificate authority or a proxy.
-- A provider passes the conformance cases before it is released. OpenBao is tested against a real OpenBao in Docker, AWS Secrets Manager against AWS's own emulator, AWS Emulator, with its telemetry off.
+- A provider passes the conformance cases before it is released. `vault` is tested against both a real Vault and a real OpenBao in Docker, AWS Secrets Manager against AWS's own emulator, AWS Emulator, with its telemetry off.
 
 ## Runs on
 
