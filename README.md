@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/kleidouchos-on-dark.svg">
+    <img alt="kleidouchos" src="assets/logo/kleidouchos-on-light.svg" width="360">
+  </picture>
+</p>
+
 # kleidouchos
 
 *Kleidouchos* (κλειδοῦχος, "key-holder") is Hecate's epithet as the keeper of keys.
@@ -101,6 +108,7 @@ TypeScript: ESM only, on Bun 1.4 and newer and on Node 22 and newer; the tests r
 | `go/` | The Go module `github.com/native-sherlock/kleidouchos/go`, with AWS Secrets Manager as a module of its own |
 | `ts/` | The npm package `kleidouchos`, with one import path per provider |
 | `conformance/` | The cases both languages run, as data |
+| `assets/logo/` | The logo: the mark alone and with the name, for light and dark backgrounds |
 
 ## Not in version 1
 

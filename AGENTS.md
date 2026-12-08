@@ -4,7 +4,7 @@ How to work on this repository. What kleidouchos does, and the specification bot
 
 ## What goes here
 
-The code, its tests, the conformance cases and the README. Nothing else: no plans, notes or decisions, and no name of a user of the library. The repository may be published.
+The code, its tests, the conformance cases, the README and the logo in `assets/logo/`. Nothing else: no plans, notes or decisions, and no name of a user of the library. The repository may be published.
 
 ## Before changing the code
 
