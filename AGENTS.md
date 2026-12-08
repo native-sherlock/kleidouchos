@@ -1,14 +1,14 @@
 # kleidouchos
 
-How to work on this repository. What kleidouchos does, and the specification both languages keep, is in `README.md`.
+How to work on this repository. What kleidouchos does is in `README.md`, and the specification both languages keep is in `docs/specification.md`.
 
 ## What goes here
 
-The code, its tests, the conformance cases, the README and the logo in `assets/logo/`. Nothing else: no plans, notes or decisions, and no name of a user of the library. The repository may be published.
+The code, its tests, the conformance cases, the README, the specification in `docs/` and the logo in `assets/logo/`. Nothing else: no plans, notes or decisions, and no name of a user of the library. The repository may be published.
 
 ## Before changing the code
 
-Read the README's specification. A change that does not fit it starts with a change to the README, agreed first.
+Read `docs/specification.md`. A change that does not fit it starts with a change to it, agreed first.
 
 ## Testing a change
 
