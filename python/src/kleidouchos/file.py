@@ -6,6 +6,7 @@ Every call reads afresh, so a mounted Kubernetes Secret's updates are seen.
 
 import asyncio
 import os
+import sys
 from collections.abc import Callable
 
 from kleidouchos import Config, KleidouchosError, Secret, register
@@ -35,8 +36,13 @@ class _File:
         if not _inside(real, root):
             raise not_found
         try:
-            # shortcut: the check above and the read are two steps, so a link swapped between them is followed; upgrade if dir may be written by an attacker.
-            with open(real, "rb") as f:
+            with open(path, "rb") as f:
+                # The check and the open are two steps, so on Linux the opened file is checked too: a link swapped between them cannot lead the read outside dir.
+                # shortcut: elsewhere a link swapped between them is followed; upgrade if dir may be written by an attacker there.
+                if sys.platform == "linux" and not _inside(
+                    os.readlink(f"/proc/self/fd/{f.fileno()}"), root
+                ):
+                    raise not_found
                 return f.read()
         except FileNotFoundError, NotADirectoryError, IsADirectoryError:
             raise not_found from None

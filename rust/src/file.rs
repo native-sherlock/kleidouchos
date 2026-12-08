@@ -4,6 +4,8 @@ use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use tokio::io::AsyncReadExt;
+
 use crate::{BoxFuture, Config, Error, GetOptions, Kind, Secret, Store};
 
 /// Maps a secret's name to its file's path under the directory.
@@ -53,13 +55,25 @@ impl Store for File {
             if !tokio::fs::metadata(&root).await.is_ok_and(|m| m.is_dir()) {
                 return Err(unreachable());
             }
-            // shortcut: the symlink check and the read are two steps, so a directory swapped for a link between them is followed; upgrade to openat2 with RESOLVE_BENEATH if dir may be written by an attacker.
             let read = async {
-                let real = tokio::fs::canonicalize(root.join(file)).await?;
-                if !real.starts_with(&root) {
+                let path = root.join(file);
+                if !tokio::fs::canonicalize(&path).await?.starts_with(&root) {
                     return Err(ErrorKind::NotFound.into());
                 }
-                tokio::fs::read(real).await
+                let mut f = tokio::fs::File::open(&path).await?;
+                // The check and the open are two steps, so on Linux the opened file is checked too: a directory swapped for a link between them cannot lead the read outside dir.
+                // shortcut: elsewhere a directory swapped for a link between them is followed; upgrade if dir may be written by an attacker there.
+                #[cfg(target_os = "linux")]
+                {
+                    use std::os::fd::AsRawFd;
+                    let at = format!("/proc/self/fd/{}", f.as_raw_fd());
+                    if !tokio::fs::read_link(at).await?.starts_with(&root) {
+                        return Err(ErrorKind::NotFound.into());
+                    }
+                }
+                let mut value = Vec::new();
+                f.read_to_end(&mut value).await?;
+                Ok::<_, std::io::Error>(value)
             };
             match read.await {
                 Ok(value) => Ok(Secret::new(value)),

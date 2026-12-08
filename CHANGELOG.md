@@ -2,6 +2,12 @@
 
 Every language is released at the same version, and one version means the same behaviour everywhere: the [specification](docs/specification.md) at that version, checked by the [conformance cases](conformance/). Below 1.0, a minor version can change behaviour; a patch version only fixes it.
 
+## 0.2.2
+
+### Fixed
+
+- **`file`, TypeScript, Rust and Python, on Linux:** a symlink put in `dir` while a read was under way, between the check that refuses a symlink leading outside `dir` and the read, could lead the read outside `dir`. The file a read opens is now checked where it really is, and one outside `dir` is `not_found`. On other systems the check and the read are still two steps. Go was not affected.
+
 ## 0.2.1 (2026-12-08)
 
 ### Fixed

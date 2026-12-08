@@ -1,6 +1,8 @@
 """What the conformance cases cannot check through the memory and file providers."""
 
 import asyncio
+import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -94,3 +96,44 @@ def test_file_refuses_a_name_with_a_nul_byte_as_not_found(tmp_path: Path) -> Non
 def test_file_whose_dir_is_missing_is_unavailable(tmp_path: Path) -> None:
     config = {"provider": "file", "dir": str(tmp_path / "missing")}
     assert kind_of(config, "x") == "unavailable"
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="the opened file is checked on Linux"
+)
+def test_file_never_reads_outside_dir_through_a_directory_swapped_for_a_link(
+    tmp_path: Path,
+) -> None:
+    # A directory swapped for a link between the check and the read must not lead the read outside dir.
+    dir = tmp_path / "dir"
+    (dir / "sub").mkdir(parents=True)
+    (tmp_path / "outside").mkdir()
+    (dir / "sub" / "x").write_text("in")
+    (tmp_path / "outside" / "x").write_text("out")
+    (dir / "link").symlink_to("../outside")
+    stop = threading.Event()
+
+    def flip() -> None:
+        # sub is a directory inside dir, then a link to a directory outside it, and so on.
+        swap = [("sub", "held"), ("link", "sub"), ("sub", "link"), ("held", "sub")]
+        while not stop.is_set():
+            for old, new in swap:
+                (dir / old).rename(dir / new)
+
+    async def outside() -> int:
+        store = kleidouchos.open({"provider": "file", "dir": str(dir)})
+        count = 0
+        for _ in range(2000):
+            try:
+                count += (await store.get("sub/x")).bytes() == b"out"
+            except KleidouchosError as err:
+                assert err.kind == "not_found"
+        return count
+
+    flipper = threading.Thread(target=flip)
+    flipper.start()
+    try:
+        assert asyncio.run(outside()) == 0
+    finally:
+        stop.set()
+        flipper.join()
