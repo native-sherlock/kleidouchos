@@ -6,3 +6,10 @@ rust-version = "1.100"
 description = "Read secrets through one small interface, from the store your configuration names."
 license = "MIT"
 repository = "https://github.com/native-sherlock/kleidouchos"
+
+[dependencies]
+serde_json = "1.0.157"
+tokio = { version = "1.54.1", features = ["time", "fs"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt", "test-util"] }
