@@ -111,6 +111,15 @@
           "expect": { "fields": { "v": "SENTINEL-value two" } }
         }
       ]
+    },
+    {
+      "name": "fields on a value with a byte order mark is invalid_value",
+      "providers": ["aws-secrets-manager", "file", "memory"],
+      "covers": ["fields:non-object", "error:invalid_value"],
+      "seed": { "myapp/bom": { "base64": "77u/eyJhIjoiYiJ9" } },
+      "steps": [
+        { "get": "myapp/bom", "expect": { "fieldsError": "invalid_value" } }
+      ]
     }
   ]
 }

@@ -20,6 +20,7 @@ A step is one of:
 
 - `{ "get": name, "fresh"?: true, "signal"?: "cancelled", "concurrent"?: n, "expect": ... }`. `signal: "cancelled"` cancels the caller's context or `AbortSignal` before the read. `concurrent: n` makes `n` reads at once; each must meet `expect`.
 - `{ "set": { name: value } }`: changes the store between reads.
+- `{ "delete": name }`: deletes the secret in the store, as an operator would (on AWS, with its default recovery window, so the secret is scheduled for deletion).
 - `{ "revoke_token": true }`: makes the store refuse the token the provider last sent, as if it had expired.
 
 `expect` is one of:

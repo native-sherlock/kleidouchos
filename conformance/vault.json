@@ -88,6 +88,21 @@
       "steps": [
         { "get": "myapp/db", "expect": { "fieldsError": "invalid_value" } }
       ]
+    },
+    {
+      "name": "vault refuses a name with an empty or dot segment as not_found",
+      "providers": ["vault", "openbao"],
+      "covers": ["error:not_found", "vault:name-segments"],
+      "seed": {
+        "myapp/db": "{\"username\":\"app\"}",
+        "other": "{\"username\":\"other\"}"
+      },
+      "steps": [
+        { "get": "myapp/../other", "expect": { "error": "not_found" } },
+        { "get": "myapp//db", "expect": { "error": "not_found" } },
+        { "get": "./myapp/db", "expect": { "error": "not_found" } },
+        { "get": "myapp/db/", "expect": { "error": "not_found" } }
+      ]
     }
   ]
 }

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import "../src/file.ts";
@@ -19,6 +19,8 @@ conformance("file", async (c) => {
   await mkdir(dir);
   await put(dir, c.seed ?? {});
   await put(root, c.outside ?? {});
+  for (const [link, target] of Object.entries(c.symlinks ?? {}))
+    await symlink(target, join(dir, link));
   const fileFor = c.fileFor && ((name: string) => c.fileFor?.[name] ?? name);
   return {
     config: merge(

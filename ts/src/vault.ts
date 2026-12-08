@@ -72,7 +72,7 @@ const vault: Factory = (config: Config) => {
       body: JSON.stringify({ role, jwt: file }),
       signal,
     });
-    if (res.status === 400 || res.status === 403)
+    if (res.status === 400 || res.status === 401 || res.status === 403)
       throw new KleidouchosError("denied", "the store refused the sign-in");
     if (!res.ok)
       throw new KleidouchosError(
@@ -116,11 +116,14 @@ const vault: Factory = (config: Config) => {
 
   return {
     async get(name, { signal }) {
+      // A dot or empty segment would let the name climb out of the mount once fetch normalises the URL.
+      if (name.split("/").some((s) => s === "" || s === "." || s === ".."))
+        throw new KleidouchosError("not_found", "no secret has that name");
       const first = await session(undefined, signal);
       let res = await read(first, name, signal);
-      if (res.status === 403)
+      if (res.status === 401 || res.status === 403)
         res = await read(await session(first, signal), name, signal);
-      if (res.status === 403)
+      if (res.status === 401 || res.status === 403)
         throw new KleidouchosError("denied", "the store refused the caller");
       if (res.status === 404)
         throw new KleidouchosError("not_found", "no secret has that name");

@@ -29,6 +29,10 @@ const required = [
   "vault:one-fresh-sign-in",
   "vault:shared-sign-in",
   "no-secret-in-errors",
+  "file:symlink-outside",
+  "file:symlink-inside",
+  "vault:name-segments",
+  "aws:deleted",
 ];
 
 test("each case has a name, providers and tags", () => {

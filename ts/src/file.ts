@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { type Config, KleidouchosError, register, Secret } from "./index.ts";
 
@@ -16,7 +16,7 @@ register("file", (config: Config) => {
         root,
         fileFor ? (fileFor as (n: string) => string)(name) : name,
       );
-      // shortcut: a lexical check, so a symlink inside dir that leads out is followed (a mounted Kubernetes Secret is made of them); upgrade if dir may hold untrusted links.
+      // shortcut: the symlink check below and the read are two steps, so a link swapped between them is followed; upgrade if dir may be written by an attacker.
       const rel = relative(root, path);
       if (
         rel === "" ||
@@ -26,8 +26,13 @@ register("file", (config: Config) => {
       )
         throw new KleidouchosError("not_found", "no secret has that name");
       try {
+        // A symlink inside dir that leads outside it is refused, as a name that does; one that stays inside (a mounted Kubernetes Secret) is read.
+        const real = relative(await realpath(root), await realpath(path));
+        if (real === ".." || real.startsWith("../") || isAbsolute(real))
+          throw new KleidouchosError("not_found", "no secret has that name");
         return new Secret(await readFile(path, { signal }));
       } catch (err) {
+        if (err instanceof KleidouchosError) throw err;
         const code = (err as NodeJS.ErrnoException).code;
         if (code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR")
           throw new KleidouchosError("not_found", "no secret has that name");

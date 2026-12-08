@@ -33,6 +33,9 @@ type Fixture interface {
 	Signins() int
 }
 
+// Deleter is a Fixture that can delete a secret, as an operator would.
+type Deleter interface{ Delete(name string) error }
+
 // Qualifier is a Fixture whose store keeps names apart per case: the harness
 // asks it for the name to read, while the case's own name stays in the data.
 type Qualifier interface{ Qualify(name string) string }
@@ -94,6 +97,14 @@ func runCase(t *testing.T, c *Case, fx Fixture) {
 				if err := fx.Set(n, v); err != nil {
 					stepFailed(t, i, err)
 				}
+			}
+		case s.Delete != nil:
+			d, ok := fx.(Deleter)
+			if !ok {
+				stepFailed(t, i, ErrSkip)
+			}
+			if err := d.Delete(*s.Delete); err != nil {
+				stepFailed(t, i, err)
 			}
 		case s.RevokeToken:
 			if err := fx.RevokeToken(); err != nil {

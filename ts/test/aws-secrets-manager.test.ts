@@ -72,6 +72,9 @@ conformance("aws-secrets-manager", async (c) => {
   const fx: Fixture = {
     config: merge({ provider: "aws-secrets-manager" }, c.config),
     set: put,
+    async remove(name) {
+      await seeding.send(new DeleteSecretCommand({ SecretId: name }));
+    },
     async close() {
       process.env.AWS_ENDPOINT_URL = endpoint;
       stand?.closeAllConnections();

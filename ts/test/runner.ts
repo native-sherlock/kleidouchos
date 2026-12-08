@@ -28,6 +28,7 @@ type Step = {
   concurrent?: number;
   expect?: Expect;
   set?: Record<string, Value>;
+  delete?: string;
   revoke_token?: boolean;
 };
 export type Case = {
@@ -37,6 +38,7 @@ export type Case = {
   config?: Record<string, unknown>;
   seed?: Record<string, Value>;
   outside?: Record<string, Value>;
+  symlinks?: Record<string, string>;
   fileFor?: Record<string, string>;
   token?: string;
   store?: "refuses" | "errors" | "down" | "hangs";
@@ -50,6 +52,7 @@ export type Fixture = {
   config: Config;
   set(values: Record<string, Value>): Promise<void>;
   revokeToken?(): Promise<void>;
+  remove?(name: string): Promise<void>;
   signins?(): number;
   /** Whether `bytes` of `name` can be compared as seeded. Defaults to true. */
   bytesAsSeeded?(name: string): boolean;
@@ -132,6 +135,7 @@ async function run(c: Case, fx: Fixture, logs: string[]) {
   assert.equal(c.expectOpen, undefined, "open should have failed");
   for (const step of c.steps ?? []) {
     if (step.set) await fx.set(step.set);
+    else if (step.delete !== undefined) await fx.remove?.(step.delete);
     else if (step.revoke_token) await fx.revokeToken?.();
     else if (step.get !== undefined) {
       const { get: name, expect = {} } = step;

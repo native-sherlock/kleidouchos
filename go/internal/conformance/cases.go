@@ -36,6 +36,7 @@ type Case struct {
 	Config     map[string]any
 	Seed       map[string]Value
 	Outside    map[string]Value
+	Symlinks   map[string]string
 	FileFor    map[string]string
 	Token      string
 	Store      string
@@ -50,6 +51,7 @@ type Step struct {
 	Signal      string
 	Concurrent  int
 	Set         map[string]Value
+	Delete      *string
 	RevokeToken bool `json:"revoke_token"`
 	Expect      Expect
 }

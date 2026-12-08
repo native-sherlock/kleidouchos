@@ -52,6 +52,22 @@
         { "set": { "myapp/db": "SENTINEL-value two" } },
         { "get": "myapp/db", "expect": { "bytes": "SENTINEL-value two" } }
       ]
+    },
+    {
+      "name": "a symlink inside dir that leads outside it is not_found",
+      "providers": ["file"],
+      "covers": ["file:outside-dir", "file:symlink-outside", "error:not_found"],
+      "outside": { "secret-outside": "SENTINEL-value outside" },
+      "symlinks": { "link-out": "../secret-outside" },
+      "steps": [{ "get": "link-out", "expect": { "error": "not_found" } }]
+    },
+    {
+      "name": "a symlink inside dir that stays inside it is read",
+      "providers": ["file"],
+      "covers": ["file:symlink-inside"],
+      "seed": { "myapp/db": "SENTINEL-value" },
+      "symlinks": { "link-in": "myapp/db" },
+      "steps": [{ "get": "link-in", "expect": { "bytes": "SENTINEL-value" } }]
     }
   ]
 }

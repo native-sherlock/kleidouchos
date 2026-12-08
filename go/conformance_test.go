@@ -81,6 +81,11 @@ func TestConformanceFile(t *testing.T) {
 				return nil, err
 			}
 		}
+		for link, target := range c.Symlinks {
+			if err := os.Symlink(target, filepath.Join(f.dir, link)); err != nil {
+				return nil, err
+			}
+		}
 		return f, nil
 	})
 }

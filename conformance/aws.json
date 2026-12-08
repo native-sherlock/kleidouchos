@@ -1,0 +1,15 @@
+{
+  "cases": [
+    {
+      "name": "a secret scheduled for deletion is not_found",
+      "providers": ["aws-secrets-manager"],
+      "covers": ["error:not_found", "aws:deleted"],
+      "seed": { "myapp/db": "SENTINEL-value" },
+      "steps": [
+        { "get": "myapp/db", "expect": { "bytes": "SENTINEL-value" } },
+        { "delete": "myapp/db" },
+        { "get": "myapp/db", "expect": { "error": "not_found" } }
+      ]
+    }
+  ]
+}

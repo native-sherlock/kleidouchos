@@ -8,12 +8,14 @@ const notFound = new Set([
   "ResourceNotFoundException",
   "ValidationException",
   "InvalidParameterException",
+  "InvalidRequestException", // a secret scheduled for deletion
 ]);
 const refused = new Set([
   "AccessDeniedException",
   "UnrecognizedClientException",
   "InvalidSignatureException",
   "ExpiredTokenException",
+  "InvalidClientTokenId",
   "CredentialsProviderError",
 ]);
 

@@ -112,6 +112,13 @@ func (f *fixture) Set(name string, v []byte) error {
 	return err
 }
 
+// Delete schedules the secret for deletion, with the default recovery window.
+func (f *fixture) Delete(name string) error {
+	name = f.Qualify(name)
+	_, err := f.client.DeleteSecret(context.Background(), &secretsmanager.DeleteSecretInput{SecretId: &name})
+	return err
+}
+
 // isText tells a text secret from a binary one: the cases' binary value is not valid UTF-8.
 func isText(v []byte) bool {
 	for _, r := range string(v) {
