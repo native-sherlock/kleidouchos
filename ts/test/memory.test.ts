@@ -36,3 +36,27 @@ test("cached takes a store with only get, and answers unsupported to the rest", 
   await assert.rejects(store.delete("a"), { kind: "unsupported" });
   await assert.rejects(store.list(), { kind: "unsupported" });
 });
+
+test("a version other than current or previous is unsupported, through cached too", async () => {
+  const store = open({ provider: "memory", values: { a: "x" } });
+  const older = { version: "older" as "previous" };
+  await assert.rejects(store.get("a", older), { kind: "unsupported" });
+  const cache = cached(store, 60_000);
+  await cache.get("a");
+  await assert.rejects(cache.get("a", older), { kind: "unsupported" });
+});
+
+test("memory's previous: a change to the map records none, and a set that replaced nothing leaves none", async () => {
+  const values: Record<string, string> = { a: "one" };
+  const store = open({ provider: "memory", values });
+  const previous = async () =>
+    new TextDecoder().decode(
+      (await store.get("a", { version: "previous" })).bytes(),
+    );
+  await store.set("a", "two");
+  values.a = "three";
+  assert.equal(await previous(), "one");
+  delete values.a;
+  await store.set("a", "four");
+  await assert.rejects(previous(), { kind: "not_found" });
+});

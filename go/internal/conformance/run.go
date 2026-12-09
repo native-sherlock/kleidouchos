@@ -149,7 +149,11 @@ func runGet(t *testing.T, i int, store kleidouchos.Store, s Step, fx Fixture) {
 	ctx, cancel := callContext(s)
 	defer cancel()
 	start := time.Now()
-	sec, err := store.Get(ctx, qualify(fx, *s.Get), &kleidouchos.GetOptions{Fresh: s.Fresh})
+	opts := &kleidouchos.GetOptions{Fresh: s.Fresh}
+	if s.Version == "previous" {
+		opts.Version = kleidouchos.Previous
+	}
+	sec, err := store.Get(ctx, qualify(fx, *s.Get), opts)
 	e := s.Expect
 	if !resultLeft(t, i, err, time.Since(start), e) {
 		return

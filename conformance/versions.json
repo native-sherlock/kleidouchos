@@ -1,0 +1,393 @@
+{
+  "cases": [
+    {
+      "name": "previous gives the value a set replaced",
+      "providers": [
+        "vault",
+        "openbao",
+        "aws-secrets-manager",
+        "memory"
+      ],
+      "covers": [
+        "version:previous"
+      ],
+      "seed": {
+        "myapp/db": "{\"v\":\"SENTINEL-value one\"}"
+      },
+      "steps": [
+        {
+          "set": "myapp/db",
+          "value": {
+            "fields": {
+              "v": "SENTINEL-value two"
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value two"
+            }
+          }
+        },
+        {
+          "get": "myapp/db",
+          "version": "previous",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value one"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "previous after two changes is the value before the last one",
+      "providers": [
+        "vault",
+        "openbao",
+        "aws-secrets-manager",
+        "memory"
+      ],
+      "covers": [
+        "version:previous"
+      ],
+      "seed": {
+        "myapp/db": "{\"v\":\"SENTINEL-value one\"}"
+      },
+      "steps": [
+        {
+          "set": "myapp/db",
+          "value": {
+            "fields": {
+              "v": "SENTINEL-value two"
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "set": "myapp/db",
+          "value": {
+            "fields": {
+              "v": "SENTINEL-value three"
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db",
+          "version": "previous",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value two"
+            }
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value three"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a secret never changed has no previous",
+      "providers": [
+        "vault",
+        "openbao",
+        "aws-secrets-manager",
+        "memory"
+      ],
+      "covers": [
+        "version:previous",
+        "error:not_found"
+      ],
+      "seed": {
+        "myapp/db": "{\"v\":\"SENTINEL-value one\"}"
+      },
+      "steps": [
+        {
+          "get": "myapp/db",
+          "version": "previous",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value one"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "previous of a name the store does not hold, or of the empty name, is not_found",
+      "providers": [
+        "vault",
+        "openbao",
+        "aws-secrets-manager",
+        "memory"
+      ],
+      "covers": [
+        "version:previous",
+        "error:not_found"
+      ],
+      "steps": [
+        {
+          "get": "myapp/none",
+          "version": "previous",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "get": "",
+          "version": "previous",
+          "expect": {
+            "error": "not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "previous gives the value before a change an operator made",
+      "providers": [
+        "vault",
+        "openbao",
+        "aws-secrets-manager"
+      ],
+      "covers": [
+        "version:previous"
+      ],
+      "seed": {
+        "myapp/db": "{\"v\":\"SENTINEL-value one\"}"
+      },
+      "steps": [
+        {
+          "operator_set": {
+            "myapp/db": "{\"v\":\"SENTINEL-value two\"}"
+          }
+        },
+        {
+          "get": "myapp/db",
+          "version": "previous",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value one"
+            }
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value two"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "after delete and a later set, vault and memory have no previous",
+      "providers": [
+        "vault",
+        "openbao",
+        "memory"
+      ],
+      "covers": [
+        "version:previous",
+        "vault:previous",
+        "memory:previous"
+      ],
+      "seed": {
+        "myapp/db": "{\"v\":\"SENTINEL-value one\"}"
+      },
+      "steps": [
+        {
+          "set": "myapp/db",
+          "value": {
+            "fields": {
+              "v": "SENTINEL-value two"
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "delete": "myapp/db",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "set": "myapp/db",
+          "value": {
+            "fields": {
+              "v": "SENTINEL-value three"
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db",
+          "version": "previous",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value three"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a provider that keeps one value answers unsupported for previous",
+      "providers": [
+        "file",
+        "memory-read-only"
+      ],
+      "covers": [
+        "version:previous",
+        "error:unsupported"
+      ],
+      "seed": {
+        "myapp/db": "SENTINEL-value"
+      },
+      "steps": [
+        {
+          "get": "myapp/db",
+          "version": "previous",
+          "expect": {
+            "error": "unsupported"
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "bytes": "SENTINEL-value"
+          }
+        }
+      ]
+    },
+    {
+      "name": "cached passes a read of previous through",
+      "providers": [
+        "vault",
+        "openbao",
+        "aws-secrets-manager"
+      ],
+      "covers": [
+        "cached",
+        "version:previous"
+      ],
+      "cached": {
+        "ttlMs": 60000
+      },
+      "seed": {
+        "myapp/db": "{\"v\":\"SENTINEL-value one\"}"
+      },
+      "steps": [
+        {
+          "get": "myapp/db",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value one"
+            }
+          }
+        },
+        {
+          "operator_set": {
+            "myapp/db": "{\"v\":\"SENTINEL-value two\"}"
+          }
+        },
+        {
+          "get": "myapp/db",
+          "version": "previous",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value one"
+            }
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value one"
+            }
+          }
+        },
+        {
+          "operator_set": {
+            "myapp/db": "{\"v\":\"SENTINEL-value three\"}"
+          }
+        },
+        {
+          "get": "myapp/db",
+          "version": "previous",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value two"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a cancelled caller stops a read of previous",
+      "providers": [
+        "memory"
+      ],
+      "covers": [
+        "version:previous",
+        "cancel"
+      ],
+      "seed": {
+        "myapp/db": "{\"v\":\"SENTINEL-value one\"}"
+      },
+      "steps": [
+        {
+          "set": "myapp/db",
+          "value": {
+            "fields": {
+              "v": "SENTINEL-value two"
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db",
+          "version": "previous",
+          "signal": "cancelled",
+          "expect": {
+            "stopped": true
+          }
+        }
+      ]
+    }
+  ]
+}

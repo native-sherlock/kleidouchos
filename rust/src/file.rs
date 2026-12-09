@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use tokio::io::AsyncReadExt;
 
-use crate::{BoxFuture, CallOptions, Config, Error, GetOptions, Kind, Secret, Store};
+use crate::{BoxFuture, CallOptions, Config, Error, GetOptions, Kind, Secret, Store, Version};
 
 /// Maps a secret's name to its file's path under the directory.
 pub type FileFor = Arc<dyn Fn(&str) -> String + Send + Sync>;
@@ -24,6 +24,7 @@ pub type FileFor = Arc<dyn Fn(&str) -> String + Send + Sync>;
 /// written is `denied`. `delete` removes the file and leaves its folders. `list`
 /// gives every regular file under `dir`, and a symlink to one inside it, leaving
 /// out entries whose name begins with `..`; with `file_for`, it is `unsupported`.
+/// A file keeps one value, so a read of [`Version::Previous`] is `unsupported`.
 pub fn new(dir: impl Into<PathBuf>, file_for: Option<FileFor>) -> Box<dyn Store> {
     Box::new(File {
         dir: dir.into(),
@@ -71,7 +72,15 @@ impl File {
 }
 
 impl Store for File {
-    fn get<'a>(&'a self, name: &'a str, _: GetOptions) -> BoxFuture<'a, Result<Secret, Error>> {
+    fn get<'a>(
+        &'a self,
+        name: &'a str,
+        options: GetOptions,
+    ) -> BoxFuture<'a, Result<Secret, Error>> {
+        // This store is public without the core around it, which would answer this.
+        if options.version == Version::Previous {
+            return crate::unsupported("previous");
+        }
         Box::pin(async move {
             let file = self.file(name)?;
             let root = self.root().await?;
@@ -386,4 +395,20 @@ fn beneath(file: &str) -> Option<PathBuf> {
         }
     }
     (!out.as_os_str().is_empty()).then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_store_new_gives_answers_unsupported_for_previous() {
+        let store = new("/kleidouchos-no-such-directory", None);
+        let previous = GetOptions {
+            version: Version::Previous,
+            ..Default::default()
+        };
+        let err = store.get("myapp/db", previous).await.unwrap_err();
+        assert_eq!(err.kind(), Some(Kind::Unsupported), "{err}");
+    }
 }

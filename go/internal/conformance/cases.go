@@ -63,6 +63,7 @@ type Case struct {
 
 type Step struct {
 	Get            *string
+	Version        string
 	Fresh          bool
 	Signal         string
 	LimitMs        int `json:"limitMs"`

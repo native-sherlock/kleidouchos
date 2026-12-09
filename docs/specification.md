@@ -13,6 +13,17 @@ Each language's library, in TypeScript, Go, Rust and Python, follows this docume
 | Rust | dropping the read's future | `GetOptions::timeout` | nothing once dropped; out of time, an `Error` with no kind and `is_timeout()` true |
 | Python | cancelling the read's task | `timeout=`, in seconds | `asyncio.CancelledError` or `TimeoutError` |
 
+`options.version` picks which value: `current`, the default, or `previous`, the value the secret had before its last change, so a reader can try the old value while a rotation hands over to the new one. A secret with no earlier value, or whose earlier value the store no longer holds, is `not_found` for `previous`. A provider that keeps no earlier values answers `unsupported`, as does any version other than these two. No cache holds `previous`: it always reads the store. What `previous` gives after a `delete` and a later `set` is each store's own (Providers).
+
+| Language | Reading the previous value | A provider gives it with |
+|---|---|---|
+| Go | `Get(ctx, name, &GetOptions{Version: kleidouchos.Previous})` | `PreviousGetter`: `GetPrevious(ctx, name) (*Secret, error)` |
+| TypeScript | `get(name, { version: "previous" })` | `previous(name, { signal })`, an optional method of `Provider` |
+| Rust | `get(name, GetOptions { version: Version::Previous, ..Default::default() })` | `Store::get_previous(name)`, whose default body answers `unsupported` |
+| Python | `get(name, version="previous")` | `async def previous(self, name) -> Secret` on the provider |
+
+A provider gives `previous` through a call of its own, never through `get`'s options, so a provider written before `previous` existed answers `unsupported` rather than the current value.
+
 A `Secret` gives:
 
 - `bytes()`: the value as stored. On Vault and OpenBao, which hold fields rather than a value, what it gives is not specified.
@@ -82,12 +93,21 @@ Writing, deleting and listing, for each provider:
 | `file` | Writes `<dir>/<fileFor(name)>` to a new file whose name begins with `..`, then renames it into place. Folders missing inside `dir` are made. New files are `0600` and new folders `0700`. A path refused for a read is refused the same way. A `dir` or folder that may not be written, read-only ones included, is `denied` | Removes the file. Folders stay | Every regular file under `dir`, named by its path relative to `dir`, with `/` between folders. A symlink to a file inside `dir` counts as that file. Symlinks to folders are not followed. Entries whose name begins with `..` are left out: Kubernetes uses such names for its own entries, and `set` for files it has not finished. With `fileFor`, `unsupported`, as a path cannot be turned back into a name |
 | `memory` | Changes the map. The caller sees the change, as the store reads its map live | Removes the name from the map | The map's names |
 
+The previous value, for each provider:
+
+| `provider` | `previous` |
+|---|---|
+| `vault`, `openbao` | `GET <address>/v1/<mount>/data/<name>` for the current version's number `n`, then the same with `?version=<n-1>`, so it needs no permission beyond `get`'s. Version 1 has none, and a version deleted or destroyed in Vault is gone: both are `not_found`. After `delete`, Vault numbers versions from 1 again, so a later `set` has no previous. A `set` between the two requests can make it give an older value |
+| `aws-secrets-manager` | `GetSecretValue` with `VersionStage` `AWSPREVIOUS`, which each `PutSecretValue` moves, so a rotation done in AWS moves it too. A secret awaiting deletion is `not_found`. After `delete` and a later `set`, it is the value from before the delete, since `set` restores the secret |
+| `file` | `unsupported`: a file keeps one value |
+| `memory` | The value the last `set` through the store replaced. `delete` drops it, and a value the map held from the start has none. A change made to the map directly records none |
+
 `fileFor` exists because a store's layout does not always match the names: a Kubernetes Secret's keys cannot contain `/`, so an app that mounts one maps `myapp/db` to a file such as `myapp.db`.
 
 ## Rules for every provider
 
 - Using one provider never installs another's dependencies. In TypeScript, kleidouchos is one npm package, `kleidouchos`, with one import path per provider (`kleidouchos/vault`, `kleidouchos/aws-secrets-manager`, `kleidouchos/file`, `kleidouchos/memory`), and AWS's SDK is an optional peer dependency that only `kleidouchos/aws-secrets-manager` needs. In Go, the core and `vault`, `file` and `memory` are one module with no dependencies, and `aws-secrets-manager` is a module of its own. In Rust, kleidouchos is one crate, `kleidouchos`: `file` and `memory` are always in, and `vault` and `aws-secrets-manager` are features, off by default. In Python, it is one package, `kleidouchos`, with one module per provider (`kleidouchos.vault`, `kleidouchos.aws_secrets_manager`, `kleidouchos.file`, `kleidouchos.memory`), and the extras `kleidouchos[vault]` and `kleidouchos[aws]` install the first two's dependencies.
-- No cache by default. A caching wrapper, `cached(store, ttl)`, is optional, and `fresh` always passes through it. `set` and `delete` pass through it and drop the name from it, so a process reads back what it wrote itself; another process's cache keeps the old value until `ttl` runs out. `list` passes through it.
+- No cache by default. A caching wrapper, `cached(store, ttl)`, is optional, and `fresh` always passes through it. `set` and `delete` pass through it and drop the name from it, so a process reads back what it wrote itself; another process's cache keeps the old value until `ttl` runs out. `list` and a read of `previous` pass through it.
 - The HTTP client can be supplied, for a private certificate authority or a proxy: an `*http.Client` in Go, `fetch` in TypeScript, a `reqwest::Client` in Rust, an `httpx.AsyncClient` in Python. A provider built on its store's own SDK takes that SDK's own client where it takes one, as Rust's `aws-secrets-manager` does (`aws_secrets_manager::HttpClient`), since that SDK does not read `AWS_CA_BUNDLE`; where it takes none, it follows the SDK's own settings. A client of the wrong type is `invalid_config`.
 - A provider passes the conformance cases before it is released. `vault` is tested against both a real Vault and a real OpenBao in Docker, AWS Secrets Manager against AWS's own emulator, AWS Emulator, with its telemetry off.
 
@@ -95,4 +115,6 @@ Writing, deleting and listing, for each provider:
 
 - Writing only when the value has not changed since it was read (compare-and-set).
 - Other stores, such as GCP Secret Manager and Azure Key Vault. They can be added as providers through `register`.
-- Rotation, and watching a secret for changes.
+- Asking a store to rotate a secret, as AWS's `RotateSecret` does: only AWS has it. Rotation in kleidouchos is a writer's `set`, and a reader's `fresh` read or read of `previous`.
+- Versions other than the current and the previous value: their names and numbers differ in every store.
+- Watching a secret for changes.

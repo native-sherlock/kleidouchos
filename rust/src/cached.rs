@@ -2,12 +2,12 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::{BoxFuture, CallOptions, Error, GetOptions, Secret, Store};
+use crate::{BoxFuture, CallOptions, Error, GetOptions, Secret, Store, Version};
 
 /// Keeps each secret `store` reads for `ttl`. A read with [`GetOptions::fresh`]
 /// skips the cache and refreshes it. Errors are not kept. `set` and `delete` pass
 /// through and then drop the name from the cache, so this process reads back what
-/// it wrote; `list` passes through.
+/// it wrote; `list` and a read of [`Version::Previous`] pass through.
 pub fn cached(store: Box<dyn Store>, ttl: Duration) -> Box<dyn Store> {
     Box::new(Cached {
         store,
@@ -28,6 +28,9 @@ impl Store for Cached {
         name: &'a str,
         options: GetOptions,
     ) -> BoxFuture<'a, Result<Secret, Error>> {
+        if options.version == Version::Previous {
+            return self.store.get(name, options);
+        }
         Box::pin(async move {
             if !options.fresh {
                 let hit = self.entries.lock().unwrap().get(name).cloned();
@@ -42,6 +45,10 @@ impl Store for Cached {
             self.entries.lock().unwrap().insert(name.to_owned(), entry);
             Ok(secret)
         })
+    }
+
+    fn get_previous<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Secret, Error>> {
+        self.store.get_previous(name)
     }
 
     fn set<'a>(

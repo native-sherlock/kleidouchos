@@ -66,6 +66,10 @@ const required = [
   "file:read-only",
   "file:list",
   "file:dot-dot-entries",
+  "version:previous",
+  "vault:previous",
+  "aws:previous",
+  "memory:previous",
 ];
 
 test("each case has a name, providers and tags", () => {

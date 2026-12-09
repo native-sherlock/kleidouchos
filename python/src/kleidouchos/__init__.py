@@ -18,6 +18,7 @@ __all__ = [
     "Provider",
     "Secret",
     "Store",
+    "Version",
     "cached",
     "open",
     "register",
@@ -32,6 +33,9 @@ type ErrorKind = Literal[
     "unknown_provider",
     "invalid_config",
 ]
+
+type Version = Literal["current", "previous"]
+"""Which value ``get`` reads: the current one, or the one before the secret's last change."""
 
 
 class KleidouchosError(Exception):
@@ -86,9 +90,15 @@ class Store(Protocol):
     """
 
     async def get(
-        self, name: str, *, fresh: bool = False, timeout: float | None = None
+        self,
+        name: str,
+        *,
+        fresh: bool = False,
+        version: Version = "current",
+        timeout: float | None = None,
     ) -> Secret:
-        """Reads ``name``. ``fresh`` skips any cache."""
+        """Reads ``name``. ``fresh`` skips any cache. ``version="previous"`` reads the value before its
+        last change, from the store, never a cache; ``not_found`` if the store holds none."""
         ...
 
     async def set(
@@ -116,8 +126,9 @@ class Provider(Protocol):
     """What a factory returns. ``open`` adds the time limit and refuses an empty name first.
 
     Only ``get`` is required. A provider may also have ``async def set(self, name: str, value: bytes)``,
-    ``async def delete(self, name: str)`` and ``async def list(self, prefix: str) -> list[str]``; a call it
-    lacks is ``unsupported``. Its ``list`` may return names outside the prefix, in any order: ``open``'s
+    ``async def delete(self, name: str)``, ``async def list(self, prefix: str) -> list[str]`` and
+    ``async def previous(self, name: str) -> Secret``, which ``get`` with ``version="previous"`` calls; a
+    call it lacks is ``unsupported``. Its ``list`` may return names outside the prefix, in any order: ``open``'s
     store keeps those that begin with it, and sorts them.
     """
 
@@ -157,11 +168,22 @@ class _Limited:
         self._provider = provider
 
     async def get(
-        self, name: str, *, fresh: bool = False, timeout: float | None = None
+        self,
+        name: str,
+        *,
+        fresh: bool = False,
+        version: Version = "current",
+        timeout: float | None = None,
     ) -> Secret:
         _named(name)
+        if version not in ("current", "previous"):
+            raise KleidouchosError("unsupported", "version must be current or previous")
         async with _limit(timeout):
-            return await self._provider.get(name, fresh=fresh)
+            if version == "current":
+                return await self._provider.get(name, fresh=fresh)
+            # Its own call, never get's: a provider written before previous existed answers unsupported.
+            secret: Secret = await _call(self._provider, "previous")(name)
+            return secret
 
     async def set(
         self,
@@ -224,7 +246,8 @@ def cached(store: Store, ttl: float) -> Store:
     """Wraps a store so a read within ``ttl`` seconds of an earlier one is served from memory.
 
     ``fresh`` always passes through, and refreshes the entry. Errors are not kept. ``set`` and ``delete``
-    pass through and drop the name, so a process reads back what it wrote; ``list`` passes through.
+    pass through and drop the name, so a process reads back what it wrote; ``list`` and a read of
+    ``version="previous"`` pass through, and leave the cache as it was.
     """
     return _Cached(store, ttl)
 
@@ -236,8 +259,15 @@ class _Cached:
         self._entries: dict[str, tuple[Secret, float]] = {}
 
     async def get(
-        self, name: str, *, fresh: bool = False, timeout: float | None = None
+        self,
+        name: str,
+        *,
+        fresh: bool = False,
+        version: Version = "current",
+        timeout: float | None = None,
     ) -> Secret:
+        if version != "current":
+            return await self._store.get(name, version=version, timeout=timeout)
         hit = self._entries.get(name)
         if not fresh and hit is not None and hit[1] > time.monotonic():
             return hit[0]

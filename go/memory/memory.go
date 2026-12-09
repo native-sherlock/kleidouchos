@@ -11,20 +11,43 @@ import (
 )
 
 type store struct {
-	mu sync.RWMutex // the store's own calls only: the caller's own changes to the map are its to guard
-	m  map[string][]byte
+	mu   sync.RWMutex // the store's own calls only: the caller's own changes to the map are its to guard
+	m    map[string][]byte
+	prev map[string][]byte // the value the last Set of each name replaced
 }
 
 // New reads from values. The map is not copied, so changes to it are seen, and
-// Set and Delete change it.
-func New(values map[string][]byte) kleidouchos.Store { return &store{m: values} }
+// Set and Delete change it. GetPrevious gives the value the last Set of a name
+// replaced; a change made to the map directly records none.
+func New(values map[string][]byte) kleidouchos.Store {
+	return &store{m: values, prev: map[string][]byte{}}
+}
 
-func (s *store) Get(_ context.Context, name string, _ *kleidouchos.GetOptions) (*kleidouchos.Secret, error) {
+// Get reads the current value, or with opts.Version Previous, what GetPrevious
+// gives, so the store used without a Client keeps the option too.
+func (s *store) Get(ctx context.Context, name string, opts *kleidouchos.GetOptions) (*kleidouchos.Secret, error) {
+	switch {
+	case opts == nil || opts.Version == kleidouchos.Current:
+	case opts.Version == kleidouchos.Previous:
+		return s.GetPrevious(ctx, name)
+	default:
+		return nil, kleidouchos.Errorf(kleidouchos.Unsupported, nil, "the provider does not support version %d", opts.Version)
+	}
 	s.mu.RLock()
 	v, ok := s.m[name]
 	s.mu.RUnlock()
 	if !ok {
 		return nil, kleidouchos.Errorf(kleidouchos.NotFound, nil, "no secret %q", name)
+	}
+	return kleidouchos.NewSecret(v), nil
+}
+
+func (s *store) GetPrevious(_ context.Context, name string) (*kleidouchos.Secret, error) {
+	s.mu.RLock()
+	v, ok := s.prev[name]
+	s.mu.RUnlock()
+	if !ok {
+		return nil, kleidouchos.Errorf(kleidouchos.NotFound, nil, "no previous value of %q", name)
 	}
 	return kleidouchos.NewSecret(v), nil
 }
@@ -36,6 +59,11 @@ func (s *store) Set(_ context.Context, name string, value []byte) error {
 	if s.m == nil {
 		s.m = map[string][]byte{}
 	}
+	if old, ok := s.m[name]; ok {
+		s.prev[name] = old
+	} else {
+		delete(s.prev, name) // this Set replaced nothing
+	}
 	s.m[name] = slices.Clone(value)
 	return nil
 }
@@ -43,6 +71,7 @@ func (s *store) Set(_ context.Context, name string, value []byte) error {
 func (s *store) Delete(_ context.Context, name string) error {
 	s.mu.Lock()
 	delete(s.m, name)
+	delete(s.prev, name)
 	s.mu.Unlock()
 	return nil
 }

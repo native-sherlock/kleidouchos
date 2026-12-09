@@ -22,7 +22,7 @@ Your code asks for a secret by name. Plain configuration says which store to ask
 - **Stores:** HashiCorp Vault and OpenBao, AWS Secrets Manager, a folder of files, and an in-memory store for tests. Another store is one provider away.
 - **TypeScript, Go, Rust and Python**, built to one [specification](docs/specification.md) and tested against the same [conformance cases](conformance/).
 - **No dependency you do not use.** Each provider is its own import path, Go module, Rust feature or Python extra, so the Vault provider never pulls in the AWS SDK.
-- **Reads, writes, deletes and lists**, with typed errors you can tell apart without reading messages, and no secret value or token in any error or log line. A provider of your own answers `unsupported` to a call it does not do.
+- **Reads, writes, deletes and lists**, and reads the previous value during a rotation, with typed errors you can tell apart without reading messages, and no secret value or token in any error or log line. A provider of your own answers `unsupported` to a call it does not do.
 
 ## Install
 
@@ -120,6 +120,14 @@ const names = await store.list("myapp/"); // every name that begins with "myapp/
 ```
 
 Go, Rust and Python have the same calls: see [Writing, deleting and listing](docs/specification.md#writing-deleting-and-listing).
+
+### Rotating
+
+A writer rotates a secret with `set`. A reader whose login fails with the new value can try the one before it, on the stores that keep it (Vault, OpenBao, AWS and `memory`):
+
+```ts
+const previous = await store.get("myapp/db", { version: "previous" });
+```
 
 ### Changing the store
 

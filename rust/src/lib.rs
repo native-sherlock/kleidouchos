@@ -5,7 +5,8 @@
 //! [`vault`] provider, also accepted as `openbao`, and the feature
 //! `aws-secrets-manager` the [`aws_secrets_manager`] provider. A provider also
 //! writes, deletes and lists, with [`Store::set`], [`Store::set_fields`],
-//! [`Store::delete`] and [`Store::list`], where it can; elsewhere these are
+//! [`Store::delete`] and [`Store::list`], and reads the value a secret had before
+//! its last change, with [`Version::Previous`], where it can; elsewhere these are
 //! [`Kind::Unsupported`].
 //!
 //! ```
@@ -139,6 +140,21 @@ pub struct GetOptions {
     pub fresh: bool,
     /// The caller's own limit, in place of the 10 seconds a read gives up after.
     pub timeout: Option<Duration>,
+    /// Which value to read: the current one, or the one before it.
+    pub version: Version,
+}
+
+/// Which of a secret's values a read gives.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Version {
+    /// The value the secret has now.
+    #[default]
+    Current,
+    /// The value the secret had before its last change, so a reader can try the
+    /// old value while a rotation hands over to the new one. A secret with no
+    /// earlier value, or whose earlier value the store no longer holds, is
+    /// [`Kind::NotFound`]. No cache holds it: it always reads the store.
+    Previous,
 }
 
 /// The optional settings of a `set`, `delete` or `list`. A call is cancelled by dropping its future.
@@ -155,12 +171,19 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// can. A provider that cannot leaves the other methods out: their default bodies
 /// answer [`Kind::Unsupported`]. Dropping a call's future cancels the call.
 pub trait Store: Send + Sync {
-    /// Reads the secret `name`.
+    /// Reads the secret `name`. The store [`open`] returns never asks a provider for
+    /// [`Version::Previous`] here: it calls [`Store::get_previous`] instead.
     fn get<'a>(
         &'a self,
         name: &'a str,
         options: GetOptions,
     ) -> BoxFuture<'a, Result<Secret, Error>>;
+
+    /// Reads the value the secret `name` had before its last change.
+    fn get_previous<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Secret, Error>> {
+        let _ = name;
+        unsupported("previous")
+    }
 
     /// Stores `value` under `name`, creating the secret or replacing its value.
     fn set<'a>(
@@ -273,8 +296,20 @@ impl Store for Limited {
     ) -> BoxFuture<'a, Result<Secret, Error>> {
         Box::pin(async move {
             named(name)?;
-            within(options.timeout, self.0.get(name, options)).await
+            let read = match options.version {
+                Version::Current => self.0.get(name, options),
+                Version::Previous => self.0.get_previous(name),
+            };
+            within(options.timeout, read).await
         })
+    }
+
+    fn get_previous<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Secret, Error>> {
+        let previous = GetOptions {
+            version: Version::Previous,
+            ..Default::default()
+        };
+        self.get(name, previous)
     }
 
     fn set<'a>(
@@ -366,6 +401,10 @@ mod tests {
             })
         }
 
+        fn get_previous<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Secret, Error>> {
+            Box::pin(std::future::pending())
+        }
+
         fn set<'a>(
             &'a self,
             _: &'a str,
@@ -398,13 +437,24 @@ mod tests {
         });
         let store = open(Config::new(json!({ "provider": "never-answers" }))).unwrap();
 
-        for (timeout, limit) in [
-            (Some(Duration::from_millis(500)), Duration::from_millis(500)),
-            (None, DEFAULT_TIMEOUT),
+        for (timeout, limit, version) in [
+            (
+                Some(Duration::from_millis(500)),
+                Duration::from_millis(500),
+                Version::Current,
+            ),
+            (None, DEFAULT_TIMEOUT, Version::Current),
+            (
+                Some(Duration::from_millis(500)),
+                Duration::from_millis(500),
+                Version::Previous,
+            ),
+            (None, DEFAULT_TIMEOUT, Version::Previous),
         ] {
             let start = Instant::now();
             let options = GetOptions {
                 timeout,
+                version,
                 ..Default::default()
             };
             let err = store.get("myapp/db", options).await.unwrap_err();
@@ -432,6 +482,12 @@ mod tests {
 
         let empty = store.get("", GetOptions::default()).await.unwrap_err();
         assert_eq!(empty.kind(), Some(Kind::NotFound), "asked the store");
+        let empty = store.get_previous("").await.unwrap_err();
+        assert_eq!(
+            empty.kind(),
+            Some(Kind::NotFound),
+            "asked the store for previous"
+        );
         let empty = store.set("", b"v", limit).await.unwrap_err();
         assert_eq!(empty.kind(), Some(Kind::NotFound), "asked the store to set");
         let empty = store.delete("", limit).await.unwrap_err();

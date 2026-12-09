@@ -1,5 +1,6 @@
 // Package awssecretsmanager is the "aws-secrets-manager" provider: it reads,
-// writes, deletes and lists secrets in AWS Secrets Manager. Its module is
+// writes, deletes and lists secrets in AWS Secrets Manager, and reads the
+// previous value from the stage AWSPREVIOUS. Its module is
 // separate from the core, so only a user of this provider takes AWS's SDK.
 package awssecretsmanager
 
@@ -22,10 +23,20 @@ import (
 type store struct{ client *secretsmanager.Client }
 
 func (s store) Get(ctx context.Context, name string, _ *kleidouchos.GetOptions) (*kleidouchos.Secret, error) {
+	return s.get(ctx, name, nil)
+}
+
+// GetPrevious reads the version staged AWSPREVIOUS, which each PutSecretValue moves.
+func (s store) GetPrevious(ctx context.Context, name string) (*kleidouchos.Secret, error) {
+	return s.get(ctx, name, aws.String("AWSPREVIOUS"))
+}
+
+// get reads the version of name at stage, or AWS's current one when stage is nil.
+func (s store) get(ctx context.Context, name string, stage *string) (*kleidouchos.Secret, error) {
 	if name == "" {
 		return nil, noSecret(name)
 	}
-	out, err := s.client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: &name})
+	out, err := s.client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: &name, VersionStage: stage})
 	if err != nil {
 		return nil, failed(ctx, err, name)
 	}

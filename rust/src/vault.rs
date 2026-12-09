@@ -1,6 +1,8 @@
 //! The `vault` provider, also accepted as `openbao`: HashiCorp Vault, and OpenBao,
 //! which keeps Vault's API, through the key-value store version 2: it reads with
-//! `GET <address>/v1/<mount>/data/<name>`, writes a new version with `POST` there,
+//! `GET <address>/v1/<mount>/data/<name>`, and the previous value as the same with
+//! `?version=<n-1>`, `n` being the current version's number; it writes a new
+//! version with `POST` there,
 //! deletes every version with `DELETE <address>/v1/<mount>/metadata/<name>`, and
 //! lists with `LIST` on the folders under `<address>/v1/<mount>/metadata`.
 //!
@@ -114,19 +116,27 @@ impl Store for Vault {
     fn get<'a>(&'a self, name: &'a str, _: GetOptions) -> BoxFuture<'a, Result<Secret, Error>> {
         Box::pin(async move {
             let url = self.url("data", name)?;
-            let body = match self.call(Method::GET, &url, None).await? {
-                (StatusCode::OK, body) => body,
-                (StatusCode::NOT_FOUND, _) => return Err(not_found(name)),
-                (status, _) => return Err(unavailable(status)),
-            };
-            let answer: Value = serde_json::from_slice(&body).map_err(|_| not_kv2())?;
-            match &answer["data"]["data"] {
-                Value::Null => Err(Error::new(
+            secret(&self.read(&url, name).await?)
+        })
+    }
+
+    /// Two reads: the current version, for its number `n`, then version `n-1`. A
+    /// version deleted or destroyed in Vault is a 404, so `not_found`.
+    fn get_previous<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Secret, Error>> {
+        Box::pin(async move {
+            let mut url = self.url("data", name)?;
+            let current = self.read(&url, name).await?;
+            let n = current["data"]["metadata"]["version"]
+                .as_u64()
+                .ok_or_else(not_kv2)?;
+            if n <= 1 {
+                return Err(Error::new(
                     Kind::NotFound,
-                    "the secret has no current version",
-                )),
-                data => Ok(Secret::new(data.to_string())),
+                    "the secret has no previous version",
+                ));
             }
+            url.set_query(Some(&format!("version={}", n - 1)));
+            secret(&self.read(&url, name).await?)
         })
     }
 
@@ -198,6 +208,16 @@ impl Store for Vault {
 }
 
 impl Vault {
+    /// `GET`s a version of the secret `name` at `url`, and gives the store's answer.
+    async fn read(&self, url: &Url, name: &str) -> Result<Value, Error> {
+        let body = match self.call(Method::GET, url, None).await? {
+            (StatusCode::OK, body) => body,
+            (StatusCode::NOT_FOUND, _) => return Err(not_found(name)),
+            (status, _) => return Err(unavailable(status)),
+        };
+        serde_json::from_slice(&body).map_err(|_| not_kv2())
+    }
+
     /// `<address>/v1/<mount>/<under>/<name>`; a name that could climb out of the
     /// mount is one the store does not accept.
     fn url(&self, under: &str, name: &str) -> Result<Url, Error> {
@@ -318,6 +338,14 @@ impl Vault {
             body.extend_from_slice(&chunk);
         }
         Ok((answer.status(), body))
+    }
+}
+
+/// The value a read's answer holds: its version's fields, as their JSON object.
+fn secret(answer: &Value) -> Result<Secret, Error> {
+    match &answer["data"]["data"] {
+        Value::Null => Err(Error::new(Kind::NotFound, "the version holds no value")),
+        data => Ok(Secret::new(data.to_string())),
     }
 }
 

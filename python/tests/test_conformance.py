@@ -228,7 +228,12 @@ async def call(store: Store, step: dict[str, Any], namespace: str) -> None:
     coro: Coroutine[Any, Any, Any]
     if "get" in step:
         name = namespace + step["get"] if step["get"] else ""
-        coro = store.get(name, fresh=step.get("fresh", False), timeout=timeout)
+        coro = store.get(
+            name,
+            fresh=step.get("fresh", False),
+            version=step.get("version", "current"),
+            timeout=timeout,
+        )
     elif "set" in step:
         name = namespace + step["set"] if step["set"] else ""
         coro = store.set(name, as_value(step["value"]), timeout=timeout)

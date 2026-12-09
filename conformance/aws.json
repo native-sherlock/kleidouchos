@@ -420,6 +420,122 @@
           }
         }
       ]
+    },
+    {
+      "name": "aws previous after delete and a later set is the value from before the delete",
+      "providers": [
+        "aws-secrets-manager"
+      ],
+      "covers": [
+        "aws:previous",
+        "version:previous"
+      ],
+      "seed": {
+        "myapp/db": "{\"v\":\"SENTINEL-value one\"}"
+      },
+      "steps": [
+        {
+          "delete": "myapp/db",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "set": "myapp/db",
+          "value": {
+            "fields": {
+              "v": "SENTINEL-value two"
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db",
+          "version": "previous",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value one"
+            }
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value two"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "aws previous of a secret awaiting deletion is not_found",
+      "providers": [
+        "aws-secrets-manager"
+      ],
+      "covers": [
+        "aws:previous",
+        "aws:deleted"
+      ],
+      "seed": {
+        "myapp/db": "{\"v\":\"SENTINEL-value one\"}"
+      },
+      "steps": [
+        {
+          "set": "myapp/db",
+          "value": {
+            "fields": {
+              "v": "SENTINEL-value two"
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "operator_delete": "myapp/db"
+        },
+        {
+          "get": "myapp/db",
+          "version": "previous",
+          "expect": {
+            "error": "not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "aws previous gives bytes as they were stored",
+      "providers": [
+        "aws-secrets-manager"
+      ],
+      "covers": [
+        "aws:previous",
+        "aws:binary"
+      ],
+      "seed": {
+        "myapp/key": {
+          "base64": "//4A"
+        }
+      },
+      "steps": [
+        {
+          "set": "myapp/key",
+          "value": "SENTINEL-value two",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/key",
+          "version": "previous",
+          "expect": {
+            "base64": "//4A"
+          }
+        }
+      ]
     }
   ]
 }

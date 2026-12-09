@@ -22,7 +22,7 @@ A file is `{ "cases": [...] }`. A case has:
 
 A step is one of:
 
-- `{ "get": name, "fresh"?: true, "signal"?: "cancelled" | "idle", "limitMs"?: n, "concurrent"?: n, "expect": ... }`. `signal: "cancelled"` cancels the read before it starts, the way its language cancels one (the specification's Reading; in Rust the harness drops the read before polling it); `"idle"` cancels nothing, and where the language passes a context or a signal, passes one that is never cancelled. `limitMs` is the caller's own limit, in its language's form. `concurrent: n` makes `n` reads at once; each must meet `expect`.
+- `{ "get": name, "version"?: "previous", "fresh"?: true, "signal"?: "cancelled" | "idle", "limitMs"?: n, "concurrent"?: n, "expect": ... }`. `version: "previous"` reads the previous value, in the language's form (the specification's Reading). `signal: "cancelled"` cancels the read before it starts, the way its language cancels one (the specification's Reading; in Rust the harness drops the read before polling it); `"idle"` cancels nothing, and where the language passes a context or a signal, passes one that is never cancelled. `limitMs` is the caller's own limit, in its language's form. `concurrent: n` makes `n` reads at once; each must meet `expect`.
 - `{ "set": name, "value": value, "signal"?, "limitMs"?, "expect": ... }`: calls `set`. `value` is a string, `{ "base64": "..." }` for bytes, or `{ "fields": { ... } }` for fields, given to the language's way of setting fields (`SetFields`, `set_fields`, or a map). `signal` and `limitMs` are as for `get`.
 - `{ "delete": name, "signal"?, "limitMs"?, "expect": ... }`: calls `delete`.
 - `{ "list": prefix, "signal"?, "limitMs"?, "expect": ... }`: calls `list`.
@@ -42,7 +42,7 @@ A step is one of:
 
 Any `expect` may add `signins: n`, the number of sign-ins the store saw since the case began. Only the `kubernetes` method signs in against the store (the `token` method sends the token as it is), so a case with `signins` uses `kubernetes`.
 
-`memory-read-only` is a provider each harness registers for these cases, with only `get`, reading the same map as `memory`. Its cases check that a provider that lacks a call answers `unsupported`.
+`memory-read-only` is a provider each harness registers for these cases, with only `get` (no `set`, `delete`, `list` or previous value), reading the same map as `memory`. Its cases check that a provider that lacks a call answers `unsupported`.
 
 In a store where the harness gives each case its own namespace, `list`'s prefix is put in the namespace the same way, and the namespace is taken off the names `list` returns before they are compared.
 

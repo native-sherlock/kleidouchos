@@ -1,5 +1,6 @@
 //! The `aws-secrets-manager` provider: AWS Secrets Manager, read with
-//! `GetSecretValue`, whose `SecretString`, or else `SecretBinary`, is the secret.
+//! `GetSecretValue`, whose `SecretString`, or else `SecretBinary`, is the secret;
+//! the previous value is the same with `VersionStage` `AWSPREVIOUS`.
 //! It writes with `PutSecretValue` (`CreateSecret` for a missing secret,
 //! `RestoreSecret` first for one awaiting deletion), deletes with `DeleteSecret`
 //! and AWS's default recovery window, and lists with `ListSecrets`.
@@ -52,20 +53,11 @@ struct SecretsManager {
 
 impl Store for SecretsManager {
     fn get<'a>(&'a self, name: &'a str, _: GetOptions) -> BoxFuture<'a, Result<Secret, Error>> {
-        Box::pin(async move {
-            let answer = self
-                .client()
-                .await
-                .get_secret_value()
-                .secret_id(name)
-                .send()
-                .await
-                .map_err(|e| error(name, e))?;
-            Ok(match (answer.secret_string, answer.secret_binary) {
-                (Some(text), _) => Secret::new(text),
-                (None, binary) => Secret::new(binary.map(|b| b.into_inner()).unwrap_or_default()),
-            })
-        })
+        Box::pin(self.read(name, None))
+    }
+
+    fn get_previous<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Secret, Error>> {
+        Box::pin(self.read(name, Some("AWSPREVIOUS")))
     }
 
     fn set<'a>(
@@ -167,6 +159,23 @@ impl Store for SecretsManager {
 }
 
 impl SecretsManager {
+    /// `GetSecretValue` of the version at `stage`, by default `AWSCURRENT`.
+    async fn read(&self, name: &str, stage: Option<&str>) -> Result<Secret, Error> {
+        let answer = self
+            .client()
+            .await
+            .get_secret_value()
+            .secret_id(name)
+            .set_version_stage(stage.map(str::to_owned))
+            .send()
+            .await
+            .map_err(|e| error(name, e))?;
+        Ok(match (answer.secret_string, answer.secret_binary) {
+            (Some(text), _) => Secret::new(text),
+            (None, binary) => Secret::new(binary.map(|b| b.into_inner()).unwrap_or_default()),
+        })
+    }
+
     async fn client(&self) -> &Client {
         self.client
             .get_or_init(|| async {

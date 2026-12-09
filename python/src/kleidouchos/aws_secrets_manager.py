@@ -3,7 +3,8 @@
 Config: ``region``, optional; by default ``AWS_REGION``, then boto3's own. Everything else, such as
 ``AWS_ENDPOINT_URL``, ``AWS_CA_BUNDLE`` and the credentials, comes from boto3's own settings and its
 default credential chain, but for its timeouts and retries (below). A name is read with
-``GetSecretValue``; its ``SecretString``, or else its ``SecretBinary``, is the secret's bytes. ``set``
+``GetSecretValue``; its ``SecretString``, or else its ``SecretBinary``, is the secret's bytes, and
+``previous`` reads the version staged ``AWSPREVIOUS`` the same way. ``set``
 calls ``PutSecretValue``, and ``CreateSecret`` when the secret is missing, or ``RestoreSecret`` first
 when it awaits deletion; ``delete`` calls ``DeleteSecret`` with AWS's default recovery window;
 ``list`` follows every page of ``ListSecrets`` with the ``name`` filter.
@@ -109,6 +110,10 @@ class _SecretsManager:
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(self._pool, self._read, name)
 
+    async def previous(self, name: str) -> Secret:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(self._pool, self._read, name, "AWSPREVIOUS")
+
     async def set(self, name: str, value: bytes) -> None:
         if len(value) > _LIMIT:
             raise KleidouchosError(
@@ -127,8 +132,10 @@ class _SecretsManager:
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(self._pool, self._names, prefix)
 
-    def _read(self, name: str) -> Secret:
-        out, code = _ask(self._connect().get_secret_value, SecretId=name)
+    def _read(self, name: str, stage: str | None = None) -> Secret:
+        # Without a stage, AWS reads AWSCURRENT.
+        staged = {"VersionStage": stage} if stage else {}
+        out, code = _ask(self._connect().get_secret_value, SecretId=name, **staged)
         if out is None:
             raise _error(code)
         if "SecretString" in out:

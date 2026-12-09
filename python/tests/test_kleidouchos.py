@@ -222,3 +222,36 @@ def test_file_never_writes_or_deletes_outside_dir_through_a_link_swapped_in(
         flipper.join()
     assert os.listdir(tmp_path / "outside") == ["x"]
     assert (tmp_path / "outside" / "x").read_text() == "out"
+
+
+def test_a_version_other_than_current_or_previous_is_unsupported() -> None:
+    async def main() -> None:
+        store = kleidouchos.open({"provider": "memory", "values": {"a": "x"}})
+        for each in (store, kleidouchos.cached(store, 60)):
+            with pytest.raises(KleidouchosError) as raised:
+                await each.get("a", version="older")  # type: ignore[arg-type]
+            assert raised.value.kind == "unsupported"
+
+    asyncio.run(main())
+
+
+def test_memory_previous_ignores_direct_changes_until_a_set_replaces_nothing() -> None:
+    async def main() -> None:
+        values: dict[str, str | bytes] = {"a": "SENTINEL-value one"}
+        store = kleidouchos.open({"provider": "memory", "values": values})
+        await store.set("a", "SENTINEL-value two")
+        values["a"] = (
+            "SENTINEL-value three"  # a direct change records none and drops nothing
+        )
+        assert (
+            await store.get("a", version="previous")
+        ).bytes() == b"SENTINEL-value one"
+        del values["a"]
+        await store.set(
+            "a", "SENTINEL-value four"
+        )  # replaces nothing, so clears previous
+        with pytest.raises(KleidouchosError) as raised:
+            await store.get("a", version="previous")
+        assert raised.value.kind == "not_found"
+
+    asyncio.run(main())

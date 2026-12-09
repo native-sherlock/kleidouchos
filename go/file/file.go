@@ -52,7 +52,11 @@ func (s *store) root() (*os.Root, error) {
 	return root, nil
 }
 
-func (s *store) Get(_ context.Context, name string, _ *kleidouchos.GetOptions) (*kleidouchos.Secret, error) {
+// Get reads the current value only: a file keeps one, so any other version is unsupported.
+func (s *store) Get(_ context.Context, name string, opts *kleidouchos.GetOptions) (*kleidouchos.Secret, error) {
+	if opts != nil && opts.Version != kleidouchos.Current {
+		return nil, kleidouchos.Errorf(kleidouchos.Unsupported, nil, "a file keeps one value, so no version %d", opts.Version)
+	}
 	root, file, err := s.open(name)
 	if err != nil {
 		return nil, err

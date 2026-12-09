@@ -11,8 +11,8 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use kleidouchos::{
-    BoxFuture, CallOptions, Config, Error, GetOptions, Secret, Store, cached, file, memory, open,
-    register,
+    BoxFuture, CallOptions, Config, Error, GetOptions, Secret, Store, Version, cached, file,
+    memory, open, register,
 };
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
@@ -165,7 +165,8 @@ fn outside(root: &Path, dir: &Path, into: &mut HashMap<String, Vec<u8>>) {
     }
 }
 
-/// The provider `memory-read-only`: memory's `get`, over the same map, and no other call.
+/// The provider `memory-read-only`: memory's `get`, over the same map, and no other
+/// call, the previous value included.
 struct ReadOnly(Box<dyn Store>);
 
 impl Store for ReadOnly {
@@ -492,6 +493,11 @@ async fn read(store: &dyn Store, name: &str, step: &Value) -> Result<(), String>
     let options = GetOptions {
         fresh: step["fresh"] == true,
         timeout: step["limitMs"].as_u64().map(Duration::from_millis),
+        version: match step["version"].as_str() {
+            None => Version::Current,
+            Some("previous") => Version::Previous,
+            Some(other) => return Err(format!("unknown version {other:?}")),
+        },
     };
     let Some(secret) = settle(step, store.get(name, options)).await? else {
         return Ok(());

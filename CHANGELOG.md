@@ -2,6 +2,17 @@
 
 Every language is released at the same version, and one version means the same behaviour everywhere: the [specification](docs/specification.md) at that version, checked by the [conformance cases](conformance/). Below 1.0, a minor version can change behaviour; a patch version only fixes it.
 
+## 0.4.0
+
+### Added
+
+- **Every language:** `get` reads the previous value with the option `version: "previous"` (in Go, `GetOptions.Version`; in Rust, `GetOptions::version`), so a reader can try the old value while a rotation hands over, as the specification's [Reading](docs/specification.md#reading) says. `vault` and `aws-secrets-manager` (its `AWSPREVIOUS`) read it from the store, and `memory` keeps the value each `set` replaced; `file` answers `unsupported`. A secret with no earlier value is `not_found`. `cached` passes it through.
+
+### Changed
+
+- **Rust:** `GetOptions` has a new field, `version`, so code that builds it without `..Default::default()` needs it. A provider of your own gives the previous value with `Store::get_previous`, whose default body answers `unsupported`.
+- **Python:** the protocol `Store`'s `get` takes `version`, so a class of your own checked against it needs it. A `Provider` gives the previous value with an optional `previous(name)`.
+
 ## 0.3.0 (2026-12-09)
 
 ### Added

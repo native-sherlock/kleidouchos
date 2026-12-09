@@ -1,12 +1,13 @@
 // Package vault is the "vault" provider, also registered as "openbao": HashiCorp
 // Vault and OpenBao, which keeps Vault's API, read, written, deleted and listed
-// in the key-value store version 2.
+// in the key-value store version 2, whose versions give the previous value.
 package vault
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -109,12 +110,48 @@ func (s *store) Get(ctx context.Context, name string, _ *kleidouchos.GetOptions)
 	if err != nil {
 		return nil, err
 	}
+	body, err := s.read(ctx, target, name)
+	if err != nil {
+		return nil, err
+	}
+	return parse(body)
+}
+
+// GetPrevious reads the current version's number n, then version n-1, so it
+// needs no permission beyond Get's. A set between the two can make it give an
+// older value.
+func (s *store) GetPrevious(ctx context.Context, name string) (*kleidouchos.Secret, error) {
+	target, err := s.secretURL("data", name)
+	if err != nil {
+		return nil, err
+	}
+	body, err := s.read(ctx, target, name)
+	if err != nil {
+		return nil, err
+	}
+	var r struct {
+		Data struct{ Metadata struct{ Version int } }
+	}
+	switch {
+	case json.Unmarshal(body, &r) != nil:
+		return nil, notKV2()
+	case r.Data.Metadata.Version <= 1:
+		return nil, kleidouchos.Errorf(kleidouchos.NotFound, nil, "no previous value of %q", name)
+	}
+	if body, err = s.read(ctx, fmt.Sprintf("%s?version=%d", target, r.Data.Metadata.Version-1), name); err != nil {
+		return nil, err // a version deleted or destroyed is a 404
+	}
+	return parse(body)
+}
+
+// read GETs target, a version of name, and gives the store's answer.
+func (s *store) read(ctx context.Context, target, name string) ([]byte, error) {
 	status, body, err := s.call(ctx, http.MethodGet, target, nil)
 	switch {
 	case err != nil:
 		return nil, err
 	case status == http.StatusOK:
-		return parse(body)
+		return body, nil
 	case status == http.StatusNotFound:
 		return nil, noSecret(name)
 	}
@@ -253,12 +290,16 @@ func parse(body []byte) (*kleidouchos.Secret, error) {
 		Data struct{ Data json.RawMessage }
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
-		return nil, kleidouchos.Errorf(kleidouchos.Unavailable, nil, "the store's answer is not what a key-value store version 2 gives")
+		return nil, notKV2()
 	}
 	if len(r.Data.Data) == 0 || string(r.Data.Data) == "null" { // a deleted version
-		return nil, kleidouchos.Errorf(kleidouchos.NotFound, nil, "the secret has no current version")
+		return nil, kleidouchos.Errorf(kleidouchos.NotFound, nil, "the version read is deleted")
 	}
 	return kleidouchos.NewSecret(r.Data.Data), nil
+}
+
+func notKV2() error {
+	return kleidouchos.Errorf(kleidouchos.Unavailable, nil, "the store's answer is not what a key-value store version 2 gives")
 }
 
 // do sends one request. A caller's cancellation or deadline comes back as the context's error.

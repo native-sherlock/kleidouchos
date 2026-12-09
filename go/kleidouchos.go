@@ -57,11 +57,27 @@ func KindOf(err error) (Kind, bool) {
 type GetOptions struct {
 	// Fresh skips any cache.
 	Fresh bool
+	// Version picks which value: Current, the default, or Previous.
+	Version Version
 }
 
-// Store reads secrets by name. A nil opts means no options. A provider's Store
-// that can also write, delete or list implements Setter, Deleter or Lister;
-// the Client that Open returns answers unsupported for a call it lacks.
+// Version picks which value of a secret a read gives.
+type Version int
+
+const (
+	// Current is the secret's value.
+	Current Version = iota
+	// Previous is the value the secret had before its last change. A secret with
+	// no earlier value, or whose earlier value the store no longer holds, is
+	// not_found. No cache holds it.
+	Previous
+)
+
+// Store reads secrets by name. A nil opts means no options, and the Client
+// asks a provider's Get for the current value only. A provider's Store that can
+// also write, delete, list or read the previous value implements Setter,
+// Deleter, Lister or PreviousGetter; the Client that Open returns answers
+// unsupported for a call it lacks.
 type Store interface {
 	Get(ctx context.Context, name string, opts *GetOptions) (*Secret, error)
 }
@@ -82,6 +98,12 @@ type Deleter interface {
 // begin with prefix, in any order: the Client keeps those that do, sorted.
 type Lister interface {
 	List(ctx context.Context, prefix string) ([]string, error)
+}
+
+// PreviousGetter is a Store that keeps earlier values: GetPrevious reads the
+// value name had before its last change, and not_found when there is none.
+type PreviousGetter interface {
+	GetPrevious(ctx context.Context, name string) (*Secret, error)
 }
 
 // Factory builds a provider's Store from its configuration.
@@ -130,17 +152,42 @@ type Client struct{ store Store }
 
 var _ Store = (*Client)(nil)
 
-// Get reads the secret name.
+// Get reads the secret name: its current value, or with opts.Version
+// Previous, what GetPrevious gives. Any other version is unsupported.
 func (c *Client) Get(ctx context.Context, name string, opts *GetOptions) (*Secret, error) {
+	if opts != nil && opts.Version == Previous {
+		return c.GetPrevious(ctx, name)
+	}
 	ctx, cancel, err := limit(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer cancel()
-	if name == "" {
+	switch {
+	case name == "":
 		return nil, noSecret(name)
+	case opts != nil && opts.Version != Current:
+		return nil, unsupported(fmt.Sprintf("version %d", opts.Version))
 	}
 	return c.store.Get(ctx, name, opts)
+}
+
+// GetPrevious reads the value name had before its last change, from the store:
+// no cache holds it. A secret with no earlier value is not_found.
+func (c *Client) GetPrevious(ctx context.Context, name string) (*Secret, error) {
+	ctx, cancel, err := limit(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	p, ok := c.store.(PreviousGetter)
+	switch {
+	case name == "":
+		return nil, noSecret(name)
+	case !ok:
+		return nil, unsupported("the previous value")
+	}
+	return p.GetPrevious(ctx, name)
 }
 
 // Set stores value under name, creating the secret or replacing its value.

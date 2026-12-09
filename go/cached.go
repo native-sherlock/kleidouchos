@@ -20,8 +20,8 @@ type cache struct {
 
 // Cached keeps each secret for ttl. A read with Fresh set skips the cache and
 // refreshes it. Errors are not kept. Set and Delete pass through to store and
-// drop the name, whether they succeed or not; List passes through. A call store
-// lacks is unsupported.
+// drop the name, whether they succeed or not; List and GetPrevious pass through.
+// A call store lacks is unsupported.
 func Cached(store Store, ttl time.Duration) *Client {
 	return &Client{&cache{store: store, ttl: ttl, m: map[string]entry{}}}
 }
@@ -70,6 +70,14 @@ func (c *cache) List(ctx context.Context, prefix string) ([]string, error) {
 		return nil, unsupported("list")
 	}
 	return l.List(ctx, prefix)
+}
+
+func (c *cache) GetPrevious(ctx context.Context, name string) (*Secret, error) {
+	p, ok := c.store.(PreviousGetter)
+	if !ok {
+		return nil, unsupported("the previous value")
+	}
+	return p.GetPrevious(ctx, name)
 }
 
 func (c *cache) drop(name string) {

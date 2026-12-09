@@ -79,24 +79,30 @@ register("aws-secrets-manager", (config: Config) => {
     return true;
   };
 
+  // The version with the stage `VersionStage`, by default AWS's own, the current one.
+  const read = async (
+    name: string,
+    signal: AbortSignal,
+    VersionStage?: string,
+  ) => {
+    try {
+      const out = await client.send(
+        new GetSecretValueCommand({ SecretId: name, VersionStage }),
+        { abortSignal: signal },
+      );
+      return new Secret(
+        out.SecretString === undefined
+          ? (out.SecretBinary ?? new Uint8Array())
+          : new TextEncoder().encode(out.SecretString),
+      );
+    } catch (err) {
+      return fail(err, signal);
+    }
+  };
+
   return {
-    async get(name, { signal }) {
-      try {
-        const out = await client.send(
-          new GetSecretValueCommand({ SecretId: name }),
-          {
-            abortSignal: signal,
-          },
-        );
-        return new Secret(
-          out.SecretString === undefined
-            ? (out.SecretBinary ?? new Uint8Array())
-            : new TextEncoder().encode(out.SecretString),
-        );
-      } catch (err) {
-        return fail(err, signal);
-      }
-    },
+    get: (name, { signal }) => read(name, signal),
+    previous: (name, { signal }) => read(name, signal, "AWSPREVIOUS"),
     async set(name, value, { signal }) {
       if (value.length > maxBytes)
         throw new KleidouchosError(

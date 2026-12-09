@@ -6,7 +6,8 @@ a ``/`` at either end dropped, with no empty, ``.`` or ``..`` part and no ``%``,
 ``kubernetes``, as ``mount``), or ``token``, with ``tokenFile``; and in
 code an optional ``httpClient``, an ``httpx.AsyncClient``. A name is read from and written to
 ``<address>/v1/<mount>/data/<name>``, the key-value store version 2, and deleted, every version, at
-``<address>/v1/<mount>/metadata/<name>``; ``list`` walks ``metadata`` one folder at a time. A token the
+``<address>/v1/<mount>/metadata/<name>``; ``previous`` reads the current version's number there, then
+the version before it, with ``?version=``; ``list`` walks ``metadata`` one folder at a time. A token the
 store refuses leads to one fresh sign-in, and concurrent calls share it.
 
 Needs the ``vault`` extra, ``kleidouchos[vault]``.
@@ -55,6 +56,25 @@ class _Vault:
             response = await self._request(client, "GET", url)
         if response.status_code == 404:
             raise KleidouchosError("not_found", "no secret has that name")
+        return _secret(response.content)
+
+    async def previous(self, name: str) -> Secret:
+        url = self._url("data", _checked(name))
+        async with self._connection() as client:
+            response = await self._request(client, "GET", url)
+            if response.status_code == 404:
+                raise KleidouchosError("not_found", "no secret has that name")
+            version = _version(response.content)
+            if version <= 1:
+                raise KleidouchosError(
+                    "not_found", "the secret has no previous version"
+                )
+            # A version deleted or destroyed in Vault answers 404.
+            response = await self._request(
+                client, "GET", f"{url}?version={version - 1}"
+            )
+        if response.status_code == 404:
+            raise KleidouchosError("not_found", "the store holds no previous version")
         return _secret(response.content)
 
     async def set(self, name: str, value: bytes) -> None:
@@ -211,6 +231,18 @@ def _secret(body: bytes) -> Secret:
     return Secret(
         json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode()
     )
+
+
+def _version(body: bytes) -> int:
+    answer = _json(body)
+    data = answer.get("data") if isinstance(answer, dict) else None
+    metadata = data.get("metadata") if isinstance(data, dict) else None
+    version = metadata.get("version") if isinstance(metadata, dict) else None
+    if not isinstance(version, int):
+        raise KleidouchosError(
+            "unavailable", "the store's answer names no version of the secret"
+        )
+    return version
 
 
 def _keys(body: bytes) -> list[str]:

@@ -67,6 +67,8 @@ export type CallOptions = {
 export type GetOptions = CallOptions & {
   /** Skip any cache. */
   fresh?: boolean;
+  /** `previous` reads the value the secret had before its last change; never cached. */
+  version?: "current" | "previous";
 };
 
 export interface Store {
@@ -89,6 +91,7 @@ export type Config = { provider?: unknown; [setting: string]: unknown };
 /**
  * What a provider implements: `open` guarantees a `signal` and a non-empty name. A call it leaves
  * out is `unsupported`; `list` may return names beyond the prefix, as `open` filters and sorts them.
+ * `previous` reads the value before the last change; `get` always reads the current one.
  */
 export interface Provider {
   get(
@@ -102,6 +105,7 @@ export interface Provider {
   ): Promise<void>;
   delete?(name: string, options: { signal: AbortSignal }): Promise<void>;
   list?(prefix: string, options: { signal: AbortSignal }): Promise<string[]>;
+  previous?(name: string, options: { signal: AbortSignal }): Promise<Secret>;
 }
 
 export type Factory = (config: Config) => Provider;
@@ -159,7 +163,15 @@ export function open(config: Config): Store {
     async get(name, options = {}) {
       return limited(options, (signal) => {
         if (name === "") throw emptyName();
-        return inner.get(name, { ...options, signal });
+        const { version = "current", ...rest } = options;
+        if (version === "current") return inner.get(name, { ...rest, signal });
+        if (version !== "previous")
+          throw new KleidouchosError(
+            "unsupported",
+            `no version is named ${version}`,
+          );
+        if (!inner.previous) throw unsupported("previous");
+        return inner.previous(name, { signal });
       });
     },
     async set(name, value, options = {}) {
@@ -200,8 +212,8 @@ function byUtf8(a: string, b: string): number {
 
 /**
  * Wraps a store so a read within `ttlMs` of an earlier one is served from memory. `fresh` always
- * passes through. `set` and `delete` pass through and drop the name; `list` passes through. A call
- * the wrapped store lacks is `unsupported`.
+ * passes through. `set` and `delete` pass through and drop the name; `list` and a read of `previous`
+ * pass through. A call the wrapped store lacks is `unsupported`.
  */
 export function cached(
   store: Pick<Store, "get"> & Partial<Omit<Store, "get">>,
@@ -210,6 +222,9 @@ export function cached(
   const entries = new Map<string, { secret: Secret; until: number }>();
   return {
     async get(name, options = {}) {
+      // Any version but the current one, so an unknown one reaches the store and is unsupported.
+      if ((options.version ?? "current") !== "current")
+        return store.get(name, options);
       const hit = entries.get(name);
       if (!options.fresh && hit && hit.until > Date.now()) return hit.secret;
       const secret = await store.get(name, options);

@@ -27,6 +27,7 @@ type Expect = {
 };
 type Step = {
   get?: string;
+  version?: "previous";
   fresh?: boolean;
   signal?: "cancelled" | "idle";
   limitMs?: number;
@@ -194,7 +195,8 @@ async function run(c: Case, fx: Fixture, logs: string[]) {
       const name = named(step.get);
       const once = () =>
         call(
-          (o) => s.get(name, { ...o, fresh: step.fresh }),
+          (o) =>
+            s.get(name, { ...o, fresh: step.fresh, version: step.version }),
           (secret) => {
             if (expect.bytes !== undefined || expect.base64 !== undefined) {
               const want = bytesOf(

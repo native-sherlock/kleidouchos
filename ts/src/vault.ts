@@ -168,15 +168,29 @@ const vault: Factory = (config: Config) => {
     return res;
   }
 
+  // A read of one version of a name, as `<mount>/data/<name>` gives it: `data`, with its `metadata`.
+  async function read(name: string, query: string, signal: AbortSignal) {
+    if (climbs(name)) throw notFound();
+    const res = await ask(at("data", name) + query, { signal });
+    if (res.status === 404) throw notFound();
+    if (!res.ok) throw unavailable(res);
+    return (await res.json().catch(() => undefined))?.data;
+  }
+  const secretOf = (version: { data?: unknown } | undefined) => {
+    const data = version?.data;
+    if (typeof data !== "object" || data === null) throw notFound();
+    return new Secret(new TextEncoder().encode(JSON.stringify(data)));
+  };
+
   return {
     async get(name, { signal }) {
-      if (climbs(name)) throw notFound();
-      const res = await ask(at("data", name), { signal });
-      if (res.status === 404) throw notFound();
-      if (!res.ok) throw unavailable(res);
-      const data = (await res.json().catch(() => undefined))?.data?.data;
-      if (typeof data !== "object" || data === null) throw notFound();
-      return new Secret(new TextEncoder().encode(JSON.stringify(data)));
+      return secretOf(await read(name, "", signal));
+    },
+    async previous(name, { signal }) {
+      // The current version's number, then the one before it; version 1 has none.
+      const n = (await read(name, "", signal))?.metadata?.version;
+      if (typeof n !== "number" || n <= 1) throw notFound();
+      return secretOf(await read(name, `?version=${n - 1}`, signal));
     },
     async set(name, value, { signal }) {
       if (climbs(name)) throw notFound();

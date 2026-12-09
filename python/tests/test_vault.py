@@ -232,3 +232,25 @@ def test_a_store_serves_reads_from_separate_event_loops(tmp_path: Path) -> None:
             assert asyncio.run(store.get("myapp/db")).fields() == {"username": "app"}
     finally:
         server.shutdown()
+
+
+def test_previous_of_a_version_deleted_in_the_store_is_not_found(
+    tmp_path: Path,
+) -> None:
+    read = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if answer := signed_in(request):
+            return answer
+        read.append(str(request.url))
+        if request.url.query:  # Vault answers a deleted version with 404
+            return httpx.Response(404)
+        data = {"data": {"v": "SENTINEL-value"}, "metadata": {"version": 3}}
+        return httpx.Response(200, json={"data": data})
+
+    store = kleidouchos.open(config(tmp_path, handler))
+    with pytest.raises(KleidouchosError) as raised:
+        asyncio.run(store.get("myapp/db", version="previous"))
+    assert raised.value.kind == "not_found"
+    url = "http://vault.invalid/v1/secret/data/myapp/db"
+    assert read == [url, f"{url}?version=2"]
