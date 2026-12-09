@@ -1,6 +1,6 @@
 [package]
 name = "kleidouchos"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Read, write, delete and list secrets through one small interface, in the store your configuration names."
