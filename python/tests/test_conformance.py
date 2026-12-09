@@ -13,7 +13,7 @@ import subprocess
 import threading
 import time
 import urllib.request
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -28,7 +28,7 @@ import kleidouchos.aws_secrets_manager
 import kleidouchos.file
 import kleidouchos.memory
 import kleidouchos.vault
-from kleidouchos import KleidouchosError, Store
+from kleidouchos import Config, KleidouchosError, Secret, Store
 
 type Case = dict[str, Any]
 type Value = str | dict[str, str]
@@ -47,6 +47,27 @@ def as_bytes(value: Value) -> bytes:
     if isinstance(value, str):
         return value.encode()
     return base64.b64decode(value["base64"])
+
+
+def as_value(value: Any) -> bytes | str | dict[str, str]:
+    """A set step's value as set takes it: a string as it is, fields as a mapping, else bytes."""
+    if isinstance(value, str):
+        return value
+    fields: dict[str, str] | None = value.get("fields")
+    return as_bytes(value) if fields is None else fields
+
+
+class ReadOnly:
+    """memory-read-only: memory's map, through a provider written for reading only."""
+
+    def __init__(self, config: Config) -> None:
+        self._store = kleidouchos.open({**config, "provider": "memory"})
+
+    async def get(self, name: str, *, fresh: bool) -> Secret:
+        return await self._store.get(name, fresh=fresh)
+
+
+kleidouchos.register("memory-read-only", ReadOnly)
 
 
 def memory_fixture(case: Case, tmp: Path) -> tuple[dict[str, Any], Setter]:
@@ -71,13 +92,37 @@ def file_fixture(case: Case, tmp: Path) -> tuple[dict[str, Any], Setter]:
     put(tmp, case.get("outside", {}))
     for link, target in case.get("symlinks", {}).items():
         (root / link).symlink_to(target)
+    if case.get("readOnly"):
+        if os.geteuid() == 0:
+            pytest.skip("permissions do not stop root")
+        for folder in folders(root):
+            folder.chmod(0o555)
     config: dict[str, Any] = {"provider": "file", "dir": str(root)}
     if mapped := case.get("fileFor"):
         config["fileFor"] = lambda name: mapped.get(name, name)
     return config, lambda values: put(root, values)
 
 
-FIXTURES = {"memory": memory_fixture, "file": file_fixture}
+def folders(root: Path) -> list[Path]:
+    return [root, *(p for p in root.rglob("*") if p.is_dir() and not p.is_symlink())]
+
+
+def outside(tmp: Path) -> dict[str, bytes]:
+    """The files under the fixture's root that are not in dir."""
+    files = (p for p in tmp.rglob("*") if p.is_file() and not p.is_symlink())
+    return {
+        p.relative_to(tmp).as_posix(): p.read_bytes()
+        for p in files
+        if p.relative_to(tmp).parts[0] != "dir"
+    }
+
+
+# memory-read-only reads the map memory's fixture makes.
+FIXTURES = {
+    "memory": memory_fixture,
+    "memory-read-only": memory_fixture,
+    "file": file_fixture,
+}
 
 
 def merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
@@ -116,7 +161,16 @@ def test_case(
 ) -> None:
     caplog.set_level(logging.DEBUG)
     config, set_values = FIXTURES[provider](case, tmp_path)
-    asyncio.run(run(case, merge(config, case.get("config", {})), set_values))
+    config = merge({**config, "provider": provider}, case.get("config", {}))
+    try:
+        asyncio.run(run(case, config, set_values))
+    finally:
+        if case.get("readOnly"):
+            for folder in folders(tmp_path / "dir"):
+                folder.chmod(0o700)
+    if provider == "file":
+        want = {k: as_bytes(v) for k, v in case.get("outside", {}).items()}
+        assert outside(tmp_path) == want, "a file outside dir changed"
     assert not MARKER.search(caplog.text), "a log line holds a secret"
 
 
@@ -127,7 +181,7 @@ async def run(
     revoke_token: Callable[[], None] | None = None,
     signins: Callable[[], int] | None = None,
     delete: Callable[[str], None] | None = None,
-    qualify: Callable[[str], str] = lambda name: name,
+    namespace: str = "",
 ) -> None:
     try:
         store: Store = kleidouchos.open(config)
@@ -139,39 +193,54 @@ async def run(
         return
     assert "expectOpen" not in case, "open should have failed"
     for step in case["steps"]:
-        if "set" in step:
-            set_values(step["set"])
+        if "operator_set" in step:
+            set_values(step["operator_set"])
         elif step.get("revoke_token") and revoke_token:
             revoke_token()
-        elif "delete" in step and delete:
-            delete(step["delete"])
-        elif "get" not in step:
+        elif "operator_delete" in step and delete:
+            delete(step["operator_delete"])
+        elif "fileMode" in step:
+            mode = (Path(config["dir"]) / step["fileMode"]).stat().st_mode & 0o777
+            assert f"{mode:04o}" == step["expect"]["mode"], f"{step['fileMode']} mode"
+        elif not CALLS & step.keys():
             pytest.skip(f"the fixture has no {next(iter(step))}")
         elif "signins" in step["expect"] and signins is None:
             pytest.skip("the store has no sign-ins")
         else:
-            name = qualify(step["get"])
-            reads = (read(store, step, name) for _ in range(step.get("concurrent", 1)))
-            await asyncio.gather(*reads)
+            calls = (
+                call(store, step, namespace) for _ in range(step.get("concurrent", 1))
+            )
+            await asyncio.gather(*calls)
             if signins and "signins" in step["expect"]:
                 assert signins() == step["expect"]["signins"], "sign-ins differ"
 
 
-async def read(store: Store, step: dict[str, Any], name: str) -> None:
+CALLS = {"get", "set", "delete", "list"}
+
+
+async def call(store: Store, step: dict[str, Any], namespace: str) -> None:
+    """Makes the step's call, in the case's namespace, and checks what it gives."""
     expect = step["expect"]
     limit = step.get("limitMs")
+    timeout = None if limit is None else limit / 1000
+    coro: Coroutine[Any, Any, Any]
+    if "get" in step:
+        name = namespace + step["get"] if step["get"] else ""
+        coro = store.get(name, fresh=step.get("fresh", False), timeout=timeout)
+    elif "set" in step:
+        name = namespace + step["set"] if step["set"] else ""
+        coro = store.set(name, as_value(step["value"]), timeout=timeout)
+    elif "delete" in step:
+        name = namespace + step["delete"] if step["delete"] else ""
+        coro = store.delete(name, timeout=timeout)
+    else:
+        coro = store.list(namespace + step["list"], timeout=timeout)
     start = time.monotonic()
-    task = asyncio.create_task(
-        store.get(
-            name,
-            fresh=step.get("fresh", False),
-            timeout=None if limit is None else limit / 1000,
-        )
-    )
+    task = asyncio.create_task(coro)
     if step.get("signal") == "cancelled":
         task.cancel()
     try:
-        secret = await task
+        result: Any = await task
     except (asyncio.CancelledError, TimeoutError, KleidouchosError) as err:
         assert_no_secret(err)
         if isinstance(err, KleidouchosError):
@@ -182,17 +251,21 @@ async def read(store: Store, step: dict[str, Any], name: str) -> None:
         if bounds := expect.get("elapsedMs"):
             assert bounds["min"] <= ms <= bounds["max"], f"stopped after {ms:.0f}ms"
         return
-    assert not expect.get("stopped"), "the read should have stopped"
+    assert not expect.get("stopped"), "the call should have stopped"
     assert "error" not in expect, f"want error {expect['error']}"
+    if expect.get("ok"):
+        assert result is None
+    if "names" in expect:
+        assert [n.removeprefix(namespace) for n in result] == expect["names"]
     if "bytes" in expect:
-        assert secret.bytes() == expect["bytes"].encode()
+        assert result.bytes() == expect["bytes"].encode()
     if "base64" in expect:
-        assert secret.bytes() == base64.b64decode(expect["base64"])
+        assert result.bytes() == base64.b64decode(expect["base64"])
     if "fields" in expect:
-        assert secret.fields() == expect["fields"]
+        assert result.fields() == expect["fields"]
     if "fieldsError" in expect:
         with pytest.raises(KleidouchosError) as raised:
-            secret.fields()
+            result.fields()
         assert_no_secret(raised.value)
         assert raised.value.kind == expect["fieldsError"]
 
@@ -588,7 +661,7 @@ def test_aws_case(
     fx = AwsFixture(secrets_manager, case, monkeypatch)
     try:
         config = merge({"provider": "aws-secrets-manager"}, case.get("config", {}))
-        asyncio.run(run(case, config, fx.set, delete=fx.delete, qualify=fx.qualify))
+        asyncio.run(run(case, config, fx.set, delete=fx.delete, namespace=fx.prefix))
     finally:
         fx.close()
     assert not MARKER.search(caplog.text), "a log line holds a secret"

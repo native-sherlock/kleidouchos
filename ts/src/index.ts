@@ -3,6 +3,7 @@ export type ErrorKind =
   | "denied"
   | "unavailable"
   | "invalid_value"
+  | "unsupported"
   | "unknown_provider"
   | "invalid_config";
 
@@ -56,28 +57,51 @@ export class Secret {
   }
 }
 
-export type GetOptions = {
+export type CallOptions = {
+  /** Stops the call when aborted. It only cancels: the limit below still applies. */
+  signal?: AbortSignal;
+  /** The caller's own limit in milliseconds, in place of the 10 seconds a call gives up after. */
+  timeoutMs?: number;
+};
+
+export type GetOptions = CallOptions & {
   /** Skip any cache. */
   fresh?: boolean;
-  /** Stops the read when aborted. It only cancels: the limit below still applies. */
-  signal?: AbortSignal;
-  /** The caller's own limit in milliseconds, in place of the 10 seconds a read gives up after. */
-  timeoutMs?: number;
 };
 
 export interface Store {
   get(name: string, options?: GetOptions): Promise<Secret>;
+  /** Stores `value`: bytes, a string as its UTF-8, or fields as their JSON object. */
+  set(
+    name: string,
+    value: Uint8Array | string | Record<string, string>,
+    options?: CallOptions,
+  ): Promise<void>;
+  /** Removes the secret; a name the store does not hold is not an error. */
+  delete(name: string, options?: CallOptions): Promise<void>;
+  /** Every name that begins with `prefix` (by default, every name), sorted by their UTF-8 bytes. */
+  list(prefix?: string, options?: CallOptions): Promise<string[]>;
 }
 
 /** The plain-data configuration: `provider` picks the provider, the rest is the provider's own. */
 export type Config = { provider?: unknown; [setting: string]: unknown };
 
-/** What a provider implements: `open` guarantees a `signal` and a non-empty name. */
+/**
+ * What a provider implements: `open` guarantees a `signal` and a non-empty name. A call it leaves
+ * out is `unsupported`; `list` may return names beyond the prefix, as `open` filters and sorts them.
+ */
 export interface Provider {
   get(
     name: string,
     options: { fresh?: boolean; signal: AbortSignal },
   ): Promise<Secret>;
+  set?(
+    name: string,
+    value: Uint8Array,
+    options: { signal: AbortSignal },
+  ): Promise<void>;
+  delete?(name: string, options: { signal: AbortSignal }): Promise<void>;
+  list?(prefix: string, options: { signal: AbortSignal }): Promise<string[]>;
 }
 
 export type Factory = (config: Config) => Provider;
@@ -101,6 +125,25 @@ function stopWhen<T>(read: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+const unsupported = (call: string) =>
+  new KleidouchosError("unsupported", `the provider does not do ${call}`);
+
+const emptyName = () =>
+  new KleidouchosError("not_found", "a secret's name is empty");
+
+/** Runs a call under the caller's signal and limit, or the 10 seconds, as `get` does. */
+function limited<T>(
+  options: CallOptions,
+  call: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const limit = AbortSignal.timeout(options.timeoutMs ?? defaultLimitMs);
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, limit])
+    : limit;
+  signal.throwIfAborted();
+  return stopWhen(call(signal), signal);
+}
+
 export function open(config: Config): Store {
   const id = config.provider;
   if (typeof id !== "string" || id === "")
@@ -114,20 +157,56 @@ export function open(config: Config): Store {
   const inner = factory(config);
   return {
     async get(name, options = {}) {
-      const limit = AbortSignal.timeout(options.timeoutMs ?? defaultLimitMs);
-      const signal = options.signal
-        ? AbortSignal.any([options.signal, limit])
-        : limit;
-      signal.throwIfAborted();
-      if (name === "")
-        throw new KleidouchosError("not_found", "a secret's name is empty");
-      return stopWhen(inner.get(name, { ...options, signal }), signal);
+      return limited(options, (signal) => {
+        if (name === "") throw emptyName();
+        return inner.get(name, { ...options, signal });
+      });
+    },
+    async set(name, value, options = {}) {
+      return limited(options, (signal) => {
+        if (name === "") throw emptyName();
+        if (!inner.set) throw unsupported("set");
+        const bytes =
+          value instanceof Uint8Array
+            ? value
+            : new TextEncoder().encode(
+                typeof value === "string" ? value : JSON.stringify(value),
+              );
+        return inner.set(name, bytes, { signal });
+      });
+    },
+    async delete(name, options = {}) {
+      return limited(options, (signal) => {
+        if (name === "") throw emptyName();
+        if (!inner.delete) throw unsupported("delete");
+        return inner.delete(name, { signal });
+      });
+    },
+    async list(prefix = "", options = {}) {
+      return limited(options, async (signal) => {
+        if (!inner.list) throw unsupported("list");
+        return (await inner.list(prefix, { signal }))
+          .filter((name) => name.startsWith(prefix))
+          .sort(byUtf8);
+      });
     },
   };
 }
 
-/** Wraps a store so a read within `ttlMs` of an earlier one is served from memory. `fresh` always passes through. */
-export function cached(store: Store, ttlMs: number): Store {
+/** UTF-8 byte order, which is code point order; JavaScript's own sort compares UTF-16 code units. */
+function byUtf8(a: string, b: string): number {
+  return Buffer.compare(Buffer.from(a), Buffer.from(b));
+}
+
+/**
+ * Wraps a store so a read within `ttlMs` of an earlier one is served from memory. `fresh` always
+ * passes through. `set` and `delete` pass through and drop the name; `list` passes through. A call
+ * the wrapped store lacks is `unsupported`.
+ */
+export function cached(
+  store: Pick<Store, "get"> & Partial<Omit<Store, "get">>,
+  ttlMs: number,
+): Store {
   const entries = new Map<string, { secret: Secret; until: number }>();
   return {
     async get(name, options = {}) {
@@ -136,6 +215,26 @@ export function cached(store: Store, ttlMs: number): Store {
       const secret = await store.get(name, options);
       entries.set(name, { secret, until: Date.now() + ttlMs });
       return secret;
+    },
+    async set(name, value, options) {
+      if (!store.set) throw unsupported("set");
+      try {
+        await store.set(name, value, options);
+      } finally {
+        entries.delete(name);
+      }
+    },
+    async delete(name, options) {
+      if (!store.delete) throw unsupported("delete");
+      try {
+        await store.delete(name, options);
+      } finally {
+        entries.delete(name);
+      }
+    },
+    async list(prefix, options) {
+      if (!store.list) throw unsupported("list");
+      return store.list(prefix, options);
     },
   };
 }

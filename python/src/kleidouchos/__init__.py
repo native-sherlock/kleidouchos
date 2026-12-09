@@ -1,4 +1,4 @@
-"""Read secrets through one small interface, from the store your configuration names.
+"""Read, write, delete and list secrets through one small interface, in the store your configuration names.
 
 The behaviour follows the specification in the repository's ``docs/specification.md``.
 """
@@ -7,7 +7,7 @@ import asyncio
 import builtins
 import json
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Literal, Protocol
 
 __all__ = [
@@ -28,6 +28,7 @@ type ErrorKind = Literal[
     "denied",
     "unavailable",
     "invalid_value",
+    "unsupported",
     "unknown_provider",
     "invalid_config",
 ]
@@ -79,17 +80,46 @@ def _object_of_strings(value: builtins.bytes) -> dict[str, str] | None:
 
 
 class Store(Protocol):
-    """Reads secrets by name."""
+    """Reads, writes, deletes and lists secrets by name.
+
+    Each call's ``timeout``, in seconds, replaces the 10 it gives up after.
+    """
 
     async def get(
         self, name: str, *, fresh: bool = False, timeout: float | None = None
     ) -> Secret:
-        """Reads ``name``. ``fresh`` skips any cache; ``timeout``, in seconds, replaces the 10 a read gives up after."""
+        """Reads ``name``. ``fresh`` skips any cache."""
+        ...
+
+    async def set(
+        self,
+        name: str,
+        value: bytes | str | Mapping[str, str],
+        *,
+        timeout: float | None = None,
+    ) -> None:
+        """Stores ``value`` under ``name``: bytes as given, a ``str`` as its UTF-8, a mapping as fields, its JSON object."""
+        ...
+
+    async def delete(self, name: str, *, timeout: float | None = None) -> None:
+        """Removes ``name``. A name the store does not hold is not an error."""
+        ...
+
+    async def list(
+        self, prefix: str = "", *, timeout: float | None = None
+    ) -> builtins.list[str]:
+        """Every name that begins with ``prefix``, sorted by their UTF-8 bytes."""
         ...
 
 
 class Provider(Protocol):
-    """What a factory returns. ``open`` adds the time limit and refuses an empty name first."""
+    """What a factory returns. ``open`` adds the time limit and refuses an empty name first.
+
+    Only ``get`` is required. A provider may also have ``async def set(self, name: str, value: bytes)``,
+    ``async def delete(self, name: str)`` and ``async def list(self, prefix: str) -> list[str]``; a call it
+    lacks is ``unsupported``. Its ``list`` may return names outside the prefix, in any order: ``open``'s
+    store keeps those that begin with it, and sorts them.
+    """
 
     async def get(self, name: str, *, fresh: bool) -> Secret: ...
 
@@ -129,16 +159,72 @@ class _Limited:
     async def get(
         self, name: str, *, fresh: bool = False, timeout: float | None = None
     ) -> Secret:
-        if name == "":
-            raise KleidouchosError("not_found", "a secret's name is empty")
-        async with asyncio.timeout(_DEFAULT_TIMEOUT if timeout is None else timeout):
+        _named(name)
+        async with _limit(timeout):
             return await self._provider.get(name, fresh=fresh)
+
+    async def set(
+        self,
+        name: str,
+        value: bytes | str | Mapping[str, str],
+        *,
+        timeout: float | None = None,
+    ) -> None:
+        _named(name)
+        async with _limit(timeout):
+            await _call(self._provider, "set")(name, _encode(value))
+
+    async def delete(self, name: str, *, timeout: float | None = None) -> None:
+        _named(name)
+        async with _limit(timeout):
+            await _call(self._provider, "delete")(name)
+
+    async def list(
+        self, prefix: str = "", *, timeout: float | None = None
+    ) -> builtins.list[str]:
+        async with _limit(timeout):
+            names: builtins.list[str] = await _call(self._provider, "list")(prefix)
+        # Code-point order is UTF-8 byte order.
+        return sorted(name for name in names if name.startswith(prefix))
+
+
+def _named(name: str) -> None:
+    if name == "":
+        raise KleidouchosError("not_found", "a secret's name is empty")
+
+
+def _limit(timeout: float | None) -> asyncio.Timeout:
+    return asyncio.timeout(_DEFAULT_TIMEOUT if timeout is None else timeout)
+
+
+def _call(target: object, name: str) -> Callable[..., Awaitable[Any]]:
+    """The call ``name`` of a provider or store, which one written for reading only lacks."""
+    call: Callable[..., Awaitable[Any]] | None = getattr(target, name, None)
+    if call is None:
+        raise KleidouchosError("unsupported", f"the store does not do {name}")
+    return call
+
+
+def _encode(value: bytes | str | Mapping[str, str]) -> bytes:
+    if isinstance(value, bytes):
+        return value
+    text = (
+        value
+        if isinstance(value, str)
+        else json.dumps(dict(value), ensure_ascii=False, separators=(",", ":"))
+    )
+    try:
+        return text.encode()
+    except UnicodeEncodeError:
+        pass  # raised below, not here, where the encoder's error, which holds the value, would be chained
+    raise KleidouchosError("invalid_value", "the value is not valid text")
 
 
 def cached(store: Store, ttl: float) -> Store:
     """Wraps a store so a read within ``ttl`` seconds of an earlier one is served from memory.
 
-    ``fresh`` always passes through, and refreshes the entry. Errors are not kept.
+    ``fresh`` always passes through, and refreshes the entry. Errors are not kept. ``set`` and ``delete``
+    pass through and drop the name, so a process reads back what it wrote; ``list`` passes through.
     """
     return _Cached(store, ttl)
 
@@ -158,3 +244,29 @@ class _Cached:
         secret = await self._store.get(name, fresh=fresh, timeout=timeout)
         self._entries[name] = (secret, time.monotonic() + self._ttl)
         return secret
+
+    async def set(
+        self,
+        name: str,
+        value: bytes | str | Mapping[str, str],
+        *,
+        timeout: float | None = None,
+    ) -> None:
+        try:
+            await _call(self._store, "set")(name, value, timeout=timeout)
+        finally:
+            self._entries.pop(name, None)
+
+    async def delete(self, name: str, *, timeout: float | None = None) -> None:
+        try:
+            await _call(self._store, "delete")(name, timeout=timeout)
+        finally:
+            self._entries.pop(name, None)
+
+    async def list(
+        self, prefix: str = "", *, timeout: float | None = None
+    ) -> builtins.list[str]:
+        names: builtins.list[str] = await _call(self._store, "list")(
+            prefix, timeout=timeout
+        )
+        return names

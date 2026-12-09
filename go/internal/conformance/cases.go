@@ -29,6 +29,21 @@ func (v *Value) UnmarshalJSON(b []byte) error {
 	return err
 }
 
+// SetValue is a set step's value: a Value, or {"fields": {...}} for fields.
+type SetValue struct {
+	Bytes  Value
+	Fields map[string]string
+}
+
+func (v *SetValue) UnmarshalJSON(b []byte) error {
+	var o struct{ Fields map[string]string }
+	if json.Unmarshal(b, &o) == nil && o.Fields != nil {
+		v.Fields = o.Fields
+		return nil
+	}
+	return v.Bytes.UnmarshalJSON(b)
+}
+
 type Case struct {
 	Name       string
 	Providers  []string
@@ -36,6 +51,7 @@ type Case struct {
 	Config     map[string]any
 	Seed       map[string]Value
 	Outside    map[string]Value
+	ReadOnly   bool
 	Symlinks   map[string]string
 	FileFor    map[string]string
 	Token      string
@@ -46,18 +62,26 @@ type Case struct {
 }
 
 type Step struct {
-	Get         *string
-	Fresh       bool
-	Signal      string
-	LimitMs     int `json:"limitMs"`
-	Concurrent  int
-	Set         map[string]Value
-	Delete      *string
-	RevokeToken bool `json:"revoke_token"`
-	Expect      Expect
+	Get            *string
+	Fresh          bool
+	Signal         string
+	LimitMs        int `json:"limitMs"`
+	Concurrent     int
+	Set            *string
+	Value          SetValue
+	Delete         *string
+	List           *string
+	FileMode       *string
+	OperatorSet    map[string]Value `json:"operator_set"`
+	OperatorDelete *string          `json:"operator_delete"`
+	RevokeToken    bool             `json:"revoke_token"`
+	Expect         Expect
 }
 
 type Expect struct {
+	OK          bool
+	Names       *[]string
+	Mode        string
 	Bytes       *string
 	Base64      *string
 	Fields      *map[string]string

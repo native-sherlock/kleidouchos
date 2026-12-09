@@ -8,7 +8,14 @@ const cases = files.flatMap(
   (f) => JSON.parse(readFileSync(new URL(f, dir), "utf8")).cases,
 );
 
-const providers = ["vault", "openbao", "aws-secrets-manager", "file", "memory"];
+const providers = [
+  "vault",
+  "openbao",
+  "aws-secrets-manager",
+  "file",
+  "memory",
+  "memory-read-only",
+];
 
 // Every rule of the specification a test can check, as a tag a case must carry.
 const required = [
@@ -44,6 +51,21 @@ const required = [
   "fields:invalid-utf8",
   "vault:auth-path",
   "file:dir-not-a-directory",
+  "set",
+  "set:fields",
+  "delete",
+  "delete:missing",
+  "list",
+  "list:prefix",
+  "list:sorted",
+  "error:unsupported",
+  "cached:write",
+  "file:set",
+  "file:modes",
+  "file:delete",
+  "file:read-only",
+  "file:list",
+  "file:dot-dot-entries",
 ];
 
 test("each case has a name, providers and tags", () => {

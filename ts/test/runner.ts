@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  type CallOptions,
   type Config,
   cached,
   KleidouchosError,
@@ -12,6 +13,9 @@ import {
 
 type Value = string | { base64: string };
 type Expect = {
+  ok?: boolean;
+  names?: string[];
+  mode?: string;
   bytes?: string;
   base64?: string;
   fields?: Record<string, string>;
@@ -28,8 +32,13 @@ type Step = {
   limitMs?: number;
   concurrent?: number;
   expect?: Expect;
-  set?: Record<string, Value>;
+  set?: string;
+  value?: Value | { fields: Record<string, string> };
   delete?: string;
+  list?: string;
+  fileMode?: string;
+  operator_set?: Record<string, Value>;
+  operator_delete?: string;
   revoke_token?: boolean;
 };
 export type Case = {
@@ -39,6 +48,7 @@ export type Case = {
   config?: Record<string, unknown>;
   seed?: Record<string, Value>;
   outside?: Record<string, Value>;
+  readOnly?: boolean;
   symlinks?: Record<string, string>;
   fileFor?: Record<string, string>;
   token?: string;
@@ -51,10 +61,14 @@ export type Case = {
 /** A store prepared for one case: the configuration to open, and the levers a step may pull. */
 export type Fixture = {
   config: Config;
-  set(values: Record<string, Value>): Promise<void>;
+  operatorSet(values: Record<string, Value>): Promise<void>;
   revokeToken?(): Promise<void>;
-  remove?(name: string): Promise<void>;
+  operatorDelete?(name: string): Promise<void>;
   signins?(): number;
+  /** `file` only: the permission bits of a path relative to `dir`, in octal, such as `0600`. */
+  fileMode?(path: string): Promise<string>;
+  /** Checks the store after the steps, such as the files outside `dir`. */
+  afterSteps?(): Promise<void>;
   close(): Promise<void>;
 };
 
@@ -111,6 +125,7 @@ export function conformance(
           void logs.push(a.map(String).join(" "));
       try {
         await run(c, fx, logs);
+        await fx.afterSteps?.();
       } finally {
         Object.assign(console, saved);
         await fx.close();
@@ -133,72 +148,109 @@ async function run(c: Case, fx: Fixture, logs: string[]) {
   }
   assert.equal(c.expectOpen, undefined, "open should have failed");
   for (const step of c.steps ?? []) {
-    if (step.set) await fx.set(step.set);
-    else if (step.delete !== undefined) await fx.remove?.(step.delete);
+    const expect = step.expect ?? {};
+    const call = <T>(
+      work: (options: CallOptions) => Promise<T>,
+      check: (result: T) => void = () => {},
+    ) => expectCall(step, logs, work, check);
+    if (step.operator_set) await fx.operatorSet(step.operator_set);
+    else if (step.operator_delete !== undefined)
+      await fx.operatorDelete?.(step.operator_delete);
     else if (step.revoke_token) await fx.revokeToken?.();
-    else if (step.get !== undefined) {
-      const { get: name, expect = {} } = step;
-      const once = async () => {
-        const t0 = performance.now();
-        const signal =
-          step.signal === "cancelled"
-            ? AbortSignal.abort()
-            : step.signal === "idle"
-              ? new AbortController().signal
-              : undefined;
-        try {
-          const secret = await s.get(name, {
-            fresh: step.fresh,
-            signal,
-            timeoutMs: step.limitMs,
-          });
-          assert.equal(expect.stopped, undefined, "read should have stopped");
-          assert.equal(
-            expect.error,
-            undefined,
-            `expected error ${expect.error}`,
-          );
-          if (expect.bytes !== undefined || expect.base64 !== undefined) {
-            const want = bytesOf(
-              expect.bytes ?? { base64: expect.base64 as string },
-            );
-            assert.deepEqual(Buffer.from(secret.bytes()), Buffer.from(want));
-          }
-          if (expect.fields) assert.deepEqual(secret.fields(), expect.fields);
-          if (expect.fieldsError) {
-            assert.throws(
-              () => secret.fields(),
-              (err: unknown) => {
-                assert.ok(err instanceof KleidouchosError);
-                assert.equal(err.kind, expect.fieldsError);
-                assertNoSecret(err, logs);
-                return true;
-              },
-            );
-          }
-        } catch (err) {
-          if (err instanceof assert.AssertionError) throw err;
-          assertNoSecret(err, logs);
-          if (expect.stopped) {
-            assert.match((err as Error).name, /^(AbortError|TimeoutError)$/);
-            const ms = performance.now() - t0;
-            if (expect.elapsedMs) {
-              assert.ok(ms >= expect.elapsedMs.min, `stopped after ${ms}ms`);
-              assert.ok(ms <= expect.elapsedMs.max, `stopped after ${ms}ms`);
+    else if (step.fileMode !== undefined)
+      assert.equal(await fx.fileMode?.(step.fileMode), expect.mode);
+    else if (step.set !== undefined) {
+      const { set: name, value = "" } = step;
+      await call((o) =>
+        s.set(
+          name,
+          typeof value === "string"
+            ? value
+            : "fields" in value
+              ? value.fields
+              : bytesOf(value),
+          o,
+        ),
+      );
+    } else if (step.delete !== undefined) {
+      const name = step.delete;
+      await call((o) => s.delete(name, o));
+    } else if (step.list !== undefined) {
+      const prefix = step.list;
+      await call(
+        (o) => s.list(prefix, o),
+        (names) => assert.deepEqual(names, expect.names),
+      );
+    } else if (step.get !== undefined) {
+      const name = step.get;
+      const once = () =>
+        call(
+          (o) => s.get(name, { ...o, fresh: step.fresh }),
+          (secret) => {
+            if (expect.bytes !== undefined || expect.base64 !== undefined) {
+              const want = bytesOf(
+                expect.bytes ?? { base64: expect.base64 as string },
+              );
+              assert.deepEqual(Buffer.from(secret.bytes()), Buffer.from(want));
             }
-          } else {
-            assert.ok(expect.error, `unexpected error: ${err}`);
-            assert.ok(
-              err instanceof KleidouchosError,
-              `not a kleidouchos error: ${err}`,
-            );
-            assert.equal(err.kind, expect.error);
-          }
-        }
-      };
+            if (expect.fields) assert.deepEqual(secret.fields(), expect.fields);
+            if (expect.fieldsError) {
+              assert.throws(
+                () => secret.fields(),
+                (err: unknown) => {
+                  assert.ok(err instanceof KleidouchosError);
+                  assert.equal(err.kind, expect.fieldsError);
+                  assertNoSecret(err, logs);
+                  return true;
+                },
+              );
+            }
+          },
+        );
       await Promise.all(Array.from({ length: step.concurrent ?? 1 }, once));
-      if (expect.signins !== undefined)
-        assert.equal(fx.signins?.(), expect.signins);
+    }
+    if (expect.signins !== undefined)
+      assert.equal(fx.signins?.(), expect.signins);
+  }
+}
+
+/** Makes one call as a step says (its signal and limit), and checks how it ended against `expect`. */
+async function expectCall<T>(
+  step: Step,
+  logs: string[],
+  work: (options: CallOptions) => Promise<T>,
+  check: (result: T) => void,
+) {
+  const expect = step.expect ?? {};
+  const t0 = performance.now();
+  const signal =
+    step.signal === "cancelled"
+      ? AbortSignal.abort()
+      : step.signal === "idle"
+        ? new AbortController().signal
+        : undefined;
+  try {
+    const result = await work({ signal, timeoutMs: step.limitMs });
+    assert.equal(expect.stopped, undefined, "the call should have stopped");
+    assert.equal(expect.error, undefined, `expected error ${expect.error}`);
+    check(result);
+  } catch (err) {
+    if (err instanceof assert.AssertionError) throw err;
+    assertNoSecret(err, logs);
+    if (expect.stopped) {
+      assert.match((err as Error).name, /^(AbortError|TimeoutError)$/);
+      const ms = performance.now() - t0;
+      if (expect.elapsedMs) {
+        assert.ok(ms >= expect.elapsedMs.min, `stopped after ${ms}ms`);
+        assert.ok(ms <= expect.elapsedMs.max, `stopped after ${ms}ms`);
+      }
+    } else {
+      assert.ok(expect.error, `unexpected error: ${err}`);
+      assert.ok(
+        err instanceof KleidouchosError,
+        `not a kleidouchos error: ${err}`,
+      );
+      assert.equal(err.kind, expect.error);
     }
   }
 }

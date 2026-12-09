@@ -5,11 +5,15 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use kleidouchos::{Config, Error, GetOptions, Store, cached, file, memory, open};
+use kleidouchos::{
+    BoxFuture, CallOptions, Config, Error, GetOptions, Secret, Store, cached, file, memory, open,
+    register,
+};
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
 
@@ -17,7 +21,8 @@ const MARKERS: [&str; 2] = ["SENTINEL-value", "SENTINEL-token"];
 
 /// One case's store, seeded.
 enum Fixture {
-    Memory(memory::Values),
+    /// The map, and the provider that reads it: `memory` or `memory-read-only`.
+    Memory(memory::Values, String),
     File {
         dir: PathBuf,
         file_for: Option<HashMap<String, String>>,
@@ -29,14 +34,15 @@ enum Fixture {
 }
 
 impl Fixture {
-    fn memory() -> Self {
-        Fixture::Memory(Arc::new(RwLock::new(HashMap::new())))
+    fn memory(provider: &str) -> Self {
+        Fixture::Memory(Arc::new(RwLock::new(HashMap::new())), provider.to_owned())
     }
 
     fn file(case: &Value, index: usize) -> Self {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join("conformance-file")
             .join(index.to_string());
+        set_modes(&root, 0o755);
         let _ = fs::remove_dir_all(&root);
         let dir = root.join("dir");
         fs::create_dir_all(&dir).unwrap();
@@ -57,7 +63,7 @@ impl Fixture {
     /// The fixture's own settings with the case's merged over them, then the code-only values.
     fn config(&self, over: &Value) -> Config {
         let mut settings = match self {
-            Fixture::Memory(_) => json!({ "provider": "memory" }),
+            Fixture::Memory(_, provider) => json!({ "provider": provider }),
             Fixture::File { dir, .. } => json!({ "provider": "file", "dir": dir }),
             #[cfg(feature = "vault")]
             Fixture::Vault(v) => v.settings(),
@@ -72,8 +78,8 @@ impl Fixture {
         let config = Config::new(settings);
         match self {
             // A case's null removes a setting, the code-only ones too.
-            Fixture::Memory(_) if over.get("values").is_some_and(Value::is_null) => config,
-            Fixture::Memory(values) => config.with("values", values.clone()),
+            Fixture::Memory(..) if over.get("values").is_some_and(Value::is_null) => config,
+            Fixture::Memory(values, _) => config.with("values", values.clone()),
             Fixture::File {
                 file_for: Some(map),
                 ..
@@ -91,7 +97,7 @@ impl Fixture {
 
     async fn set(&self, name: &str, value: Vec<u8>) {
         match self {
-            Fixture::Memory(values) => {
+            Fixture::Memory(values, _) => {
                 values.write().unwrap().insert(name.to_owned(), value);
             }
             Fixture::File { dir, .. } => write(&dir.join(name), &value),
@@ -124,6 +130,43 @@ impl Fixture {
 fn write(path: &Path, value: &[u8]) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, value).unwrap();
+}
+
+/// Sets the mode of `dir` and of every folder in it, following no symlink.
+fn set_modes(dir: &Path, mode: u32) {
+    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(mode));
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            set_modes(&entry.path(), mode);
+        }
+    }
+}
+
+/// The files under `root` but outside `dir`, by their path from `root`.
+fn outside(root: &Path, dir: &Path, into: &mut HashMap<String, Vec<u8>>) {
+    for entry in fs::read_dir(root).unwrap().flatten() {
+        let path = entry.path();
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() && path != dir {
+            outside(&path, dir, into);
+        } else if !kind.is_dir() {
+            let name = path.strip_prefix(dir.parent().unwrap()).unwrap();
+            into.insert(name.to_str().unwrap().to_owned(), fs::read(&path).unwrap());
+        }
+    }
+}
+
+/// The provider `memory-read-only`: memory's `get`, over the same map, and no other call.
+struct ReadOnly(Box<dyn Store>);
+
+impl Store for ReadOnly {
+    fn get<'a>(
+        &'a self,
+        name: &'a str,
+        options: GetOptions,
+    ) -> BoxFuture<'a, Result<Secret, Error>> {
+        self.0.get(name, options)
+    }
 }
 
 /// A seed-like object's entries: name to a string, or `{"base64": "..."}` for bytes.
@@ -236,10 +279,16 @@ async fn run(provider: &str) {
         return;
     }
 
+    register("memory-read-only", |config| {
+        let values = config.code::<memory::Values>("values")?.cloned();
+        let read_only = ReadOnly(memory::new(values.unwrap_or_default()));
+        Ok(Box::new(read_only))
+    });
+
     let (mut passed, mut skipped, mut failed) = (0, Vec::new(), Vec::new());
     for (i, case) in cases.iter().enumerate() {
         let fx = match provider {
-            "memory" => Fixture::memory(),
+            "memory" | "memory-read-only" => Fixture::memory(provider),
             #[cfg(feature = "vault")]
             "vault" | "openbao" => {
                 Fixture::Vault(vault::Fixture::new(dev.clone().unwrap(), case, i).await)
@@ -252,7 +301,35 @@ async fn run(provider: &str) {
             fx.set(&name, v).await;
         }
         let name = case["name"].as_str().unwrap();
-        match run_case(case, &fx).await {
+        let read_only = match &fx {
+            Fixture::File { dir, .. } if case["readOnly"] == true => Some(dir),
+            _ => None,
+        };
+        // Permissions do not stop root.
+        if read_only.is_some_and(|dir| fs::metadata(dir).unwrap().uid() == 0) {
+            skipped.push(format!(
+                "{name}: run as root, which a read-only dir does not stop"
+            ));
+            continue;
+        }
+        if let Some(dir) = read_only {
+            set_modes(dir, 0o555);
+        }
+        let mut result = run_case(case, &fx).await;
+        if let Some(dir) = read_only {
+            set_modes(dir, 0o755);
+        }
+        if let (Outcome::Passed, Fixture::File { dir, .. }) = (&result, &fx) {
+            let mut found = HashMap::new();
+            outside(dir.parent().unwrap(), dir, &mut found);
+            let want: HashMap<_, _> = entries(&case["outside"]).into_iter().collect();
+            if found != want {
+                let mut names: Vec<_> = found.keys().collect();
+                names.sort();
+                result = Outcome::Failed(format!("the files outside dir changed: {names:?}"));
+            }
+        }
+        match result {
             Outcome::Passed => passed += 1,
             Outcome::Skipped(why) => skipped.push(format!("{name}: {why}")),
             Outcome::Failed(why) => failed.push(format!("{name}: {why}")),
@@ -300,20 +377,68 @@ async fn run_case(case: &Value, fx: &Fixture) -> Outcome {
     }
     let store: Arc<dyn Store> = store.into();
     for (i, step) in case["steps"].as_array().into_iter().flatten().enumerate() {
-        if let Some(set) = step.get("set") {
+        let options = CallOptions {
+            timeout: step["limitMs"].as_u64().map(Duration::from_millis),
+        };
+        let checked = if let Some(set) = step.get("operator_set") {
             for (name, v) in entries(set) {
                 fx.set(&name, v).await;
             }
-        } else if step.get("delete").is_some() {
+            Ok(())
+        } else if let Some(name) = step["operator_delete"].as_str() {
             match fx {
                 #[cfg(feature = "aws-secrets-manager")]
-                Fixture::Aws(a) => a.delete(step["delete"].as_str().unwrap()).await,
-                _ => return Outcome::Skipped(format!("step {i}: the fixture cannot delete")),
+                Fixture::Aws(a) => {
+                    a.delete(name).await;
+                    Ok(())
+                }
+                _ => {
+                    let _ = name;
+                    return Outcome::Skipped(format!("step {i}: the fixture cannot delete"));
+                }
+            }
+        } else if let Some(name) = step["set"].as_str() {
+            let name = fx.qualify(name);
+            let value = &step["value"];
+            let set = match value.get("fields") {
+                Some(fields) => {
+                    let fields = serde_json::from_value(fields.clone()).unwrap();
+                    settle(step, store.set_fields(&name, &fields, options)).await
+                }
+                None => settle(step, store.set(&name, &bytes_of(value), options)).await,
+            };
+            set.map(drop)
+        } else if let Some(name) = step["delete"].as_str() {
+            let name = fx.qualify(name);
+            settle(step, store.delete(&name, options)).await.map(drop)
+        } else if let Some(prefix) = step["list"].as_str() {
+            let want = &step["expect"]["names"];
+            match settle(step, store.list(prefix, options)).await {
+                Ok(Some(names)) if json!(names) != *want => {
+                    Err(format!("listed {names:?}, want {want}"))
+                }
+                listed => listed.map(drop),
+            }
+        } else if let Some(path) = step["fileMode"].as_str() {
+            let Fixture::File { dir, .. } = fx else {
+                return Outcome::Skipped(format!("step {i}: the fixture holds no files"));
+            };
+            let want = step["expect"]["mode"].as_str().unwrap();
+            match fs::symlink_metadata(dir.join(path)) {
+                Ok(m) if format!("{:04o}", m.mode() & 0o777) == want => Ok(()),
+                Ok(m) => Err(format!(
+                    "{path} has mode {:04o}, want {want}",
+                    m.mode() & 0o777
+                )),
+                Err(e) => Err(format!("{path}: {e}")),
             }
         } else if step.get("revoke_token").is_some() {
             match fx {
                 #[cfg(feature = "vault")]
-                Fixture::Vault(v) => v.revoke_token().await,
+                Fixture::Vault(v) => {
+                    v.revoke_token().await;
+                    Ok(())
+                }
                 _ => return Outcome::Skipped(format!("step {i}: the fixture holds no token")),
             }
         } else if let Some(name) = step["get"].as_str() {
@@ -324,9 +449,12 @@ async fn run_case(case: &Value, fx: &Fixture) -> Outcome {
                 let (store, name, step) = (store.clone(), name.clone(), step.clone());
                 reads.spawn(async move { read(&*store, &name, &step).await });
             }
-            if let Some(Err(why)) = reads.join_all().await.into_iter().find(Result::is_err) {
-                return Outcome::Failed(format!("step {i}: {why}"));
-            }
+            reads.join_all().await.into_iter().collect()
+        } else {
+            Err(format!("unknown step {step}"))
+        };
+        if let Err(why) = checked {
+            return Outcome::Failed(format!("step {i}: {why}"));
         }
         if let Some(want) = step["expect"]["signins"].as_u64() {
             match fx.signins() {
@@ -352,42 +480,10 @@ async fn read(store: &dyn Store, name: &str, step: &Value) -> Result<(), String>
         fresh: step["fresh"] == true,
         timeout: step["limitMs"].as_u64().map(Duration::from_millis),
     };
-    let expect = &step["expect"];
-    let read = store.get(name, options);
-    if step["signal"] == "cancelled" {
-        // Rust cancels a read by dropping it; one dropped before it is polled never ran.
-        drop(read);
-        return if expect["stopped"] == true {
-            Ok(())
-        } else {
-            Err("a cancelled read cannot meet this expectation".into())
-        };
-    }
-    let start = Instant::now();
-    let result = read.await;
-    let elapsed = start.elapsed();
-    if expect["stopped"] == true {
-        let e = result.err().ok_or("want the read stopped, got a secret")?;
-        no_secret(&e)?;
-        if !e.is_timeout() {
-            return Err(format!("want the read stopped, got {e}"));
-        }
-        let ms = elapsed.as_millis() as u64;
-        let range = &expect["elapsedMs"];
-        if range.is_object()
-            && !(range["min"].as_u64() <= Some(ms) && Some(ms) <= range["max"].as_u64())
-        {
-            return Err(format!("stopped after {ms} ms, want {range}"));
-        }
+    let Some(secret) = settle(step, store.get(name, options)).await? else {
         return Ok(());
-    }
-    if let Some(kind) = expect["error"].as_str() {
-        return match result {
-            Ok(_) => Err(format!("want error {kind}, got a secret")),
-            Err(e) => want_kind(&e, kind),
-        };
-    }
-    let secret = result.map_err(|e| format!("unexpected error: {e}"))?;
+    };
+    let expect = &step["expect"];
     if let Some(kind) = expect["fieldsError"].as_str() {
         return match secret.fields() {
             Ok(_) => Err(format!("want fields error {kind}, got fields")),
@@ -411,6 +507,52 @@ async fn read(store: &dyn Store, name: &str, step: &Value) -> Result<(), String>
         }
     }
     Ok(())
+}
+
+/// Runs one call as the step says: dropped before it is polled for `signal:
+/// "cancelled"`, else awaited. Checks `stopped` and `error`, and gives the call's
+/// value, for the rest of `expect`, when there is more to check.
+async fn settle<T>(
+    step: &Value,
+    call: BoxFuture<'_, Result<T, Error>>,
+) -> Result<Option<T>, String> {
+    let expect = &step["expect"];
+    if step["signal"] == "cancelled" {
+        // Rust cancels a call by dropping it; one dropped before it is polled never ran.
+        drop(call);
+        return if expect["stopped"] == true {
+            Ok(None)
+        } else {
+            Err("a cancelled call cannot meet this expectation".into())
+        };
+    }
+    let start = Instant::now();
+    let result = call.await;
+    let elapsed = start.elapsed();
+    if expect["stopped"] == true {
+        let e = result.err().ok_or("want the call stopped, got a result")?;
+        no_secret(&e)?;
+        if !e.is_timeout() {
+            return Err(format!("want the call stopped, got {e}"));
+        }
+        let ms = elapsed.as_millis() as u64;
+        let range = &expect["elapsedMs"];
+        if range.is_object()
+            && !(range["min"].as_u64() <= Some(ms) && Some(ms) <= range["max"].as_u64())
+        {
+            return Err(format!("stopped after {ms} ms, want {range}"));
+        }
+        return Ok(None);
+    }
+    if let Some(kind) = expect["error"].as_str() {
+        return match result {
+            Ok(_) => Err(format!("want error {kind}, got a result")),
+            Err(e) => want_kind(&e, kind).map(|()| None),
+        };
+    }
+    result
+        .map(Some)
+        .map_err(|e| format!("unexpected error: {e}"))
 }
 
 fn want_kind(e: &Error, want: &str) -> Result<(), String> {
@@ -443,6 +585,11 @@ async fn memory() {
 #[tokio::test]
 async fn file() {
     run("file").await;
+}
+
+#[tokio::test]
+async fn memory_read_only() {
+    run("memory-read-only").await;
 }
 
 #[cfg(feature = "vault")]

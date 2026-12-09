@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>One small interface for reading secrets, whichever store holds them.</strong></p>
+<p align="center"><strong>One small interface for your secrets, whichever store holds them.</strong></p>
 
 <p align="center">
   <a href="https://github.com/native-sherlock/kleidouchos/actions/workflows/release.yml"><img alt="Release" src="https://github.com/native-sherlock/kleidouchos/actions/workflows/release.yml/badge.svg"></a>
@@ -22,7 +22,7 @@ Your code asks for a secret by name. Plain configuration says which store to ask
 - **Stores:** HashiCorp Vault and OpenBao, AWS Secrets Manager, a folder of files, and an in-memory store for tests. Another store is one provider away.
 - **TypeScript, Go, Rust and Python**, built to one [specification](docs/specification.md) and tested against the same [conformance cases](conformance/).
 - **No dependency you do not use.** Each provider is its own import path, Go module, Rust feature or Python extra, so the Vault provider never pulls in the AWS SDK.
-- **Reads only**, with typed errors you can tell apart without reading messages, and no secret value or token in any error or log line.
+- **Reads, writes, deletes and lists**, with typed errors you can tell apart without reading messages, and no secret value or token in any error or log line. A provider answers `unsupported` to a call it does not do: for now, `vault` and `aws-secrets-manager` only read.
 
 ## Install
 
@@ -111,6 +111,16 @@ store = kleidouchos.open({
 fields = (await store.get("myapp/db")).fields()  # dict[str, str]
 ```
 
+### Writing, deleting and listing
+
+```ts
+await store.set("myapp/db", { username: "app", password }); // fields; or bytes, or a string
+await store.delete("myapp/old");
+const names = await store.list("myapp/"); // every name that begins with "myapp/", sorted
+```
+
+Go, Rust and Python have the same calls: see [Writing, deleting and listing](docs/specification.md#writing-deleting-and-listing).
+
 ### Changing the store
 
 The configuration is plain data (a JSON object), so it can come from environment variables, a file or a service. The code above stays as it is:
@@ -134,11 +144,11 @@ Each provider's settings, sign-in and behaviour are in the [specification](docs/
 
 ## Errors
 
-Every error is one of `not_found`, `denied`, `unavailable`, `invalid_value`, `unknown_provider` or `invalid_config`, so a caller can tell them apart without reading messages. See [Errors](docs/specification.md#errors).
+Every error is one of `not_found`, `denied`, `unavailable`, `invalid_value`, `unsupported`, `unknown_provider` or `invalid_config`, so a caller can tell them apart without reading messages. See [Errors](docs/specification.md#errors).
 
 ## Documentation
 
-- [Specification](docs/specification.md): reading, errors, configuration and every provider.
+- [Specification](docs/specification.md): reading, writing, errors, configuration and every provider.
 - [Conformance cases](conformance/README.md): the data every language runs.
 - [Changelog](CHANGELOG.md): what each release changed, and how to upgrade.
 

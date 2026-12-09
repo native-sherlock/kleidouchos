@@ -49,7 +49,7 @@
       "seed": { "myapp/db": "SENTINEL-value one" },
       "steps": [
         { "get": "myapp/db", "expect": { "bytes": "SENTINEL-value one" } },
-        { "set": { "myapp/db": "SENTINEL-value two" } },
+        { "operator_set": { "myapp/db": "SENTINEL-value two" } },
         { "get": "myapp/db", "expect": { "bytes": "SENTINEL-value two" } }
       ]
     },

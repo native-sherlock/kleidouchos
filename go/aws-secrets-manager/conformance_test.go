@@ -87,17 +87,12 @@ func (*fixture) Prepare(kleidouchos.Config) error { return nil }
 func (*fixture) RevokeToken() error               { return conformance.ErrSkip }
 func (*fixture) Signins() int                     { return 0 }
 
-// Qualify gives each case names of its own: the emulator cannot create a secret
-// under a name that an earlier case deleted.
-func (f *fixture) Qualify(name string) string {
-	if name == "" {
-		return name
-	}
-	return f.prefix + name
-}
+// Namespace gives each case names of its own: the emulator cannot create a
+// secret under a name that an earlier case deleted.
+func (f *fixture) Namespace() string { return f.prefix }
 
 func (f *fixture) Set(name string, v []byte) error {
-	name = f.Qualify(name)
+	name = f.prefix + name
 	ctx := context.Background()
 	var str *string
 	if isText(v) {
@@ -114,7 +109,7 @@ func (f *fixture) Set(name string, v []byte) error {
 
 // Delete schedules the secret for deletion, with the default recovery window.
 func (f *fixture) Delete(name string) error {
-	name = f.Qualify(name)
+	name = f.prefix + name
 	_, err := f.client.DeleteSecret(context.Background(), &secretsmanager.DeleteSecretInput{SecretId: &name})
 	return err
 }

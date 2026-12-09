@@ -2,13 +2,16 @@ package kleidouchos
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
 
-// DefaultTimeout bounds a read whose context carries no deadline.
+// DefaultTimeout bounds a call whose context carries no deadline.
 const DefaultTimeout = 10 * time.Second
 
 // Kind tells errors apart without reading their messages.
@@ -19,6 +22,7 @@ const (
 	Denied          Kind = "denied"
 	Unavailable     Kind = "unavailable"
 	InvalidValue    Kind = "invalid_value"
+	Unsupported     Kind = "unsupported"
 	UnknownProvider Kind = "unknown_provider"
 	InvalidConfig   Kind = "invalid_config"
 )
@@ -55,9 +59,29 @@ type GetOptions struct {
 	Fresh bool
 }
 
-// Store reads secrets by name. A nil opts means no options.
+// Store reads secrets by name. A nil opts means no options. A provider's Store
+// that can also write, delete or list implements Setter, Deleter or Lister;
+// the Client that Open returns answers unsupported for a call it lacks.
 type Store interface {
 	Get(ctx context.Context, name string, opts *GetOptions) (*Secret, error)
+}
+
+// Setter is a Store that can store value under name, creating the secret or
+// replacing its value.
+type Setter interface {
+	Set(ctx context.Context, name string, value []byte) error
+}
+
+// Deleter is a Store that can delete a secret. Deleting a name the store does
+// not hold is not an error.
+type Deleter interface {
+	Delete(ctx context.Context, name string) error
+}
+
+// Lister is a Store that can list its names. It may return names that do not
+// begin with prefix, in any order: the Client keeps those that do, sorted.
+type Lister interface {
+	List(ctx context.Context, prefix string) ([]string, error)
 }
 
 // Factory builds a provider's Store from its configuration.
@@ -76,8 +100,8 @@ func Register(id string, f Factory) {
 	providers[id] = f
 }
 
-// Open builds the Store the configuration's "provider" names.
-func Open(ctx context.Context, cfg Config) (Store, error) {
+// Open builds the Store the configuration's "provider" names, as a Client.
+func Open(ctx context.Context, cfg Config) (*Client, error) {
 	id, err := cfg.String("provider")
 	if err != nil {
 		return nil, err
@@ -95,24 +119,110 @@ func Open(ctx context.Context, cfg Config) (Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return limited{s}, nil
+	return &Client{s}, nil
 }
 
-// limited stops a read the caller already cancelled, refuses an empty name for
-// every provider, and gives up after DefaultTimeout when the caller set no deadline.
-type limited struct{ Store }
+// Client has every call, with the rules every provider keeps: a call stops when
+// ctx is done, and after DefaultTimeout when ctx has no deadline, ending with
+// the context's error; an empty name is not_found, before the provider is
+// asked; a call the provider lacks is unsupported.
+type Client struct{ store Store }
 
-func (l limited) Get(ctx context.Context, name string, opts *GetOptions) (*Secret, error) {
-	if err := ctx.Err(); err != nil {
+var _ Store = (*Client)(nil)
+
+// Get reads the secret name.
+func (c *Client) Get(ctx context.Context, name string, opts *GetOptions) (*Secret, error) {
+	ctx, cancel, err := limit(ctx)
+	if err != nil {
 		return nil, err
 	}
+	defer cancel()
 	if name == "" {
-		return nil, Errorf(NotFound, nil, "no secret %q", name)
+		return nil, noSecret(name)
 	}
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, DefaultTimeout)
-		defer cancel()
+	return c.store.Get(ctx, name, opts)
+}
+
+// Set stores value under name, creating the secret or replacing its value.
+func (c *Client) Set(ctx context.Context, name string, value []byte) error {
+	ctx, cancel, err := limit(ctx)
+	if err != nil {
+		return err
 	}
-	return l.Store.Get(ctx, name, opts)
+	defer cancel()
+	s, ok := c.store.(Setter)
+	switch {
+	case name == "":
+		return noSecret(name)
+	case !ok:
+		return unsupported("set")
+	}
+	return s.Set(ctx, name, value)
+}
+
+// SetFields stores fields as their JSON object, which Secret.Fields reads back.
+func (c *Client) SetFields(ctx context.Context, name string, fields map[string]string) error {
+	if fields == nil {
+		fields = map[string]string{} // {}, not null
+	}
+	b, _ := json.Marshal(fields) // a map of strings always encodes
+	return c.Set(ctx, name, b)
+}
+
+// Delete removes the secret name. Deleting a name the store does not hold is
+// not an error.
+func (c *Client) Delete(ctx context.Context, name string) error {
+	ctx, cancel, err := limit(ctx)
+	if err != nil {
+		return err
+	}
+	defer cancel()
+	d, ok := c.store.(Deleter)
+	switch {
+	case name == "":
+		return noSecret(name)
+	case !ok:
+		return unsupported("delete")
+	}
+	return d.Delete(ctx, name)
+}
+
+// List returns every name that begins with prefix, compared byte for byte,
+// sorted by their UTF-8 bytes. The empty prefix lists every name.
+func (c *Client) List(ctx context.Context, prefix string) ([]string, error) {
+	ctx, cancel, err := limit(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	l, ok := c.store.(Lister)
+	if !ok {
+		return nil, unsupported("list")
+	}
+	names, err := l.List(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	names = slices.DeleteFunc(names, func(n string) bool { return !strings.HasPrefix(n, prefix) })
+	slices.Sort(names) // Go compares strings by their bytes
+	return names, nil
+}
+
+// limit stops a call the caller already cancelled and, when ctx has no
+// deadline, gives the call DefaultTimeout.
+func limit(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, DefaultTimeout)
+	return ctx, cancel, nil
+}
+
+func noSecret(name string) *Error { return Errorf(NotFound, nil, "no secret %q", name) }
+
+func unsupported(call string) *Error {
+	return Errorf(Unsupported, nil, "the provider does not support %s", call)
 }

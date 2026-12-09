@@ -1,0 +1,1025 @@
+{
+  "cases": [
+    {
+      "name": "set creates a secret that get then reads",
+      "providers": [
+        "file",
+        "memory"
+      ],
+      "covers": [
+        "set"
+      ],
+      "steps": [
+        {
+          "set": "myapp/db",
+          "value": "SENTINEL-value",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "bytes": "SENTINEL-value"
+          }
+        }
+      ]
+    },
+    {
+      "name": "set replaces a value",
+      "providers": [
+        "file",
+        "memory"
+      ],
+      "covers": [
+        "set"
+      ],
+      "seed": {
+        "myapp/db": "SENTINEL-value one"
+      },
+      "steps": [
+        {
+          "set": "myapp/db",
+          "value": "SENTINEL-value two",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "bytes": "SENTINEL-value two"
+          }
+        }
+      ]
+    },
+    {
+      "name": "set stores bytes as given",
+      "providers": [
+        "file",
+        "memory"
+      ],
+      "covers": [
+        "set",
+        "bytes"
+      ],
+      "steps": [
+        {
+          "set": "myapp/key",
+          "value": {
+            "base64": "//4A"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/key",
+          "expect": {
+            "base64": "//4A"
+          }
+        }
+      ]
+    },
+    {
+      "name": "set with fields stores their JSON object, which fields reads back",
+      "providers": [
+        "file",
+        "memory"
+      ],
+      "covers": [
+        "set:fields"
+      ],
+      "steps": [
+        {
+          "set": "myapp/db",
+          "value": {
+            "fields": {
+              "username": "app",
+              "password": "SENTINEL-value"
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "fields": {
+              "username": "app",
+              "password": "SENTINEL-value"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set and delete with an empty name are not_found",
+      "providers": [
+        "file",
+        "memory"
+      ],
+      "covers": [
+        "open:empty-name",
+        "error:not_found"
+      ],
+      "steps": [
+        {
+          "set": "",
+          "value": "SENTINEL-value",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "delete": "",
+          "expect": {
+            "error": "not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete removes a secret from get and list",
+      "providers": [
+        "file",
+        "memory"
+      ],
+      "covers": [
+        "delete",
+        "list"
+      ],
+      "seed": {
+        "myapp/db": "SENTINEL-value"
+      },
+      "steps": [
+        {
+          "delete": "myapp/db",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "list": "",
+          "expect": {
+            "names": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete of a name the store does not hold is not an error",
+      "providers": [
+        "file",
+        "memory"
+      ],
+      "covers": [
+        "delete:missing"
+      ],
+      "steps": [
+        {
+          "delete": "myapp/db",
+          "expect": {
+            "ok": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "set after delete creates the secret again",
+      "providers": [
+        "file",
+        "memory"
+      ],
+      "covers": [
+        "delete",
+        "set"
+      ],
+      "seed": {
+        "myapp/db": "SENTINEL-value one"
+      },
+      "steps": [
+        {
+          "delete": "myapp/db",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "set": "myapp/db",
+          "value": "SENTINEL-value two",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "bytes": "SENTINEL-value two"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list gives every name that begins with the prefix, sorted",
+      "providers": [
+        "file",
+        "memory"
+      ],
+      "covers": [
+        "list",
+        "list:prefix",
+        "list:sorted"
+      ],
+      "seed": {
+        "b": "SENTINEL-value",
+        "ab": "SENTINEL-value",
+        "a/c": "SENTINEL-value",
+        "a/b": "SENTINEL-value"
+      },
+      "steps": [
+        {
+          "list": "a/",
+          "expect": {
+            "names": [
+              "a/b",
+              "a/c"
+            ]
+          }
+        },
+        {
+          "list": "a",
+          "expect": {
+            "names": [
+              "a/b",
+              "a/c",
+              "ab"
+            ]
+          }
+        },
+        {
+          "list": "",
+          "expect": {
+            "names": [
+              "a/b",
+              "a/c",
+              "ab",
+              "b"
+            ]
+          }
+        },
+        {
+          "list": "z",
+          "expect": {
+            "names": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "list sorts names by their UTF-8 bytes",
+      "providers": [
+        "file",
+        "memory"
+      ],
+      "covers": [
+        "list:sorted"
+      ],
+      "seed": {
+        "🔑": "SENTINEL-value",
+        "～": "SENTINEL-value",
+        "z": "SENTINEL-value"
+      },
+      "steps": [
+        {
+          "list": "",
+          "expect": {
+            "names": [
+              "z",
+              "～",
+              "🔑"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a prefix is text compared exactly, not a path",
+      "providers": [
+        "file",
+        "memory"
+      ],
+      "covers": [
+        "list:prefix"
+      ],
+      "seed": {
+        "myapp/db": "SENTINEL-value"
+      },
+      "steps": [
+        {
+          "list": "my",
+          "expect": {
+            "names": [
+              "myapp/db"
+            ]
+          }
+        },
+        {
+          "list": "./myapp",
+          "expect": {
+            "names": []
+          }
+        },
+        {
+          "list": "MYAPP",
+          "expect": {
+            "names": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "a cancelled caller stops set, delete and list",
+      "providers": [
+        "file",
+        "memory"
+      ],
+      "covers": [
+        "cancellation"
+      ],
+      "seed": {
+        "myapp/db": "SENTINEL-value"
+      },
+      "steps": [
+        {
+          "set": "myapp/db",
+          "value": "SENTINEL-value",
+          "signal": "cancelled",
+          "expect": {
+            "stopped": true
+          }
+        },
+        {
+          "delete": "myapp/db",
+          "signal": "cancelled",
+          "expect": {
+            "stopped": true
+          }
+        },
+        {
+          "list": "",
+          "signal": "cancelled",
+          "expect": {
+            "stopped": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "a provider without set, delete and list answers unsupported",
+      "providers": [
+        "memory-read-only"
+      ],
+      "covers": [
+        "unsupported",
+        "error:unsupported"
+      ],
+      "seed": {
+        "myapp/db": "SENTINEL-value"
+      },
+      "steps": [
+        {
+          "set": "myapp/db",
+          "value": "SENTINEL-value two",
+          "expect": {
+            "error": "unsupported"
+          }
+        },
+        {
+          "delete": "myapp/db",
+          "expect": {
+            "error": "unsupported"
+          }
+        },
+        {
+          "list": "",
+          "expect": {
+            "error": "unsupported"
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "bytes": "SENTINEL-value"
+          }
+        }
+      ]
+    },
+    {
+      "name": "set and delete drop the name from the cache",
+      "providers": [
+        "file",
+        "memory"
+      ],
+      "covers": [
+        "cached",
+        "cached:write"
+      ],
+      "cached": {
+        "ttlMs": 60000
+      },
+      "seed": {
+        "myapp/db": "SENTINEL-value one"
+      },
+      "steps": [
+        {
+          "get": "myapp/db",
+          "expect": {
+            "bytes": "SENTINEL-value one"
+          }
+        },
+        {
+          "set": "myapp/db",
+          "value": "SENTINEL-value two",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "bytes": "SENTINEL-value two"
+          }
+        },
+        {
+          "delete": "myapp/db",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "error": "not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list passes through the cache",
+      "providers": [
+        "file",
+        "memory"
+      ],
+      "covers": [
+        "cached",
+        "list"
+      ],
+      "cached": {
+        "ttlMs": 60000
+      },
+      "seed": {
+        "a": "SENTINEL-value"
+      },
+      "steps": [
+        {
+          "list": "",
+          "expect": {
+            "names": [
+              "a"
+            ]
+          }
+        },
+        {
+          "operator_set": {
+            "b": "SENTINEL-value"
+          }
+        },
+        {
+          "list": "",
+          "expect": {
+            "names": [
+              "a",
+              "b"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "file set makes the folders a name needs, 0700, and the file 0600",
+      "providers": [
+        "file"
+      ],
+      "covers": [
+        "file:set",
+        "file:modes"
+      ],
+      "steps": [
+        {
+          "set": "new/deep/db",
+          "value": "SENTINEL-value",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "new/deep/db",
+          "expect": {
+            "bytes": "SENTINEL-value"
+          }
+        },
+        {
+          "fileMode": "new/deep/db",
+          "expect": {
+            "mode": "0600"
+          }
+        },
+        {
+          "fileMode": "new/deep",
+          "expect": {
+            "mode": "0700"
+          }
+        },
+        {
+          "fileMode": "new",
+          "expect": {
+            "mode": "0700"
+          }
+        }
+      ]
+    },
+    {
+      "name": "file delete leaves folders in place",
+      "providers": [
+        "file"
+      ],
+      "covers": [
+        "file:delete"
+      ],
+      "steps": [
+        {
+          "set": "f/db",
+          "value": "SENTINEL-value",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "delete": "f/db",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "fileMode": "f",
+          "expect": {
+            "mode": "0700"
+          }
+        },
+        {
+          "list": "",
+          "expect": {
+            "names": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "file set and delete refuse a name that leads outside dir",
+      "providers": [
+        "file"
+      ],
+      "covers": [
+        "file:outside-dir",
+        "error:not_found"
+      ],
+      "outside": {
+        "secret-outside": "SENTINEL-value outside"
+      },
+      "steps": [
+        {
+          "set": "../secret-outside",
+          "value": "changed",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "set": "myapp/../../secret-outside",
+          "value": "changed",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "set": "../new-outside",
+          "value": "changed",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "delete": "../secret-outside",
+          "expect": {
+            "error": "not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "file set and delete refuse a symlink that leads outside dir",
+      "providers": [
+        "file"
+      ],
+      "covers": [
+        "file:outside-dir",
+        "file:symlink-outside",
+        "error:not_found"
+      ],
+      "outside": {
+        "o/x": "SENTINEL-value outside"
+      },
+      "symlinks": {
+        "out": "../o",
+        "link-out": "../o/x"
+      },
+      "steps": [
+        {
+          "set": "out/x",
+          "value": "changed",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "set": "out/new",
+          "value": "changed",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "set": "link-out",
+          "value": "changed",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "delete": "out/x",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "delete": "link-out",
+          "expect": {
+            "error": "not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "file set with a name holding a NUL byte is not_found",
+      "providers": [
+        "file"
+      ],
+      "covers": [
+        "name:nul",
+        "error:not_found"
+      ],
+      "steps": [
+        {
+          "set": "myapp\u0000db",
+          "value": "SENTINEL-value",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "delete": "myapp\u0000db",
+          "expect": {
+            "error": "not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "file set and delete in a dir that may not be written are denied",
+      "providers": [
+        "file"
+      ],
+      "covers": [
+        "file:read-only",
+        "error:denied",
+        "no-secret-in-errors"
+      ],
+      "readOnly": true,
+      "seed": {
+        "myapp/db": "SENTINEL-value"
+      },
+      "steps": [
+        {
+          "set": "new",
+          "value": "SENTINEL-value new",
+          "expect": {
+            "error": "denied"
+          }
+        },
+        {
+          "set": "myapp/db",
+          "value": "SENTINEL-value new",
+          "expect": {
+            "error": "denied"
+          }
+        },
+        {
+          "delete": "myapp/db",
+          "expect": {
+            "error": "denied"
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "bytes": "SENTINEL-value"
+          }
+        }
+      ]
+    },
+    {
+      "name": "file list leaves out entries that begin with .., as a mounted Kubernetes Secret has",
+      "providers": [
+        "file"
+      ],
+      "covers": [
+        "file:list",
+        "file:dot-dot-entries"
+      ],
+      "seed": {
+        "..2026_12_09_00_00_00.000000000/db": "SENTINEL-value"
+      },
+      "symlinks": {
+        "..data": "..2026_12_09_00_00_00.000000000",
+        "db": "..data/db"
+      },
+      "steps": [
+        {
+          "list": "",
+          "expect": {
+            "names": [
+              "db"
+            ]
+          }
+        },
+        {
+          "get": "db",
+          "expect": {
+            "bytes": "SENTINEL-value"
+          }
+        }
+      ]
+    },
+    {
+      "name": "file list counts a symlink to a file inside dir and follows no symlinked folder",
+      "providers": [
+        "file"
+      ],
+      "covers": [
+        "file:list",
+        "file:symlink-inside"
+      ],
+      "seed": {
+        "sub/x": "SENTINEL-value"
+      },
+      "symlinks": {
+        "link-file": "sub/x",
+        "link-dir": "sub"
+      },
+      "steps": [
+        {
+          "list": "",
+          "expect": {
+            "names": [
+              "link-file",
+              "sub/x"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "file list leaves out a symlink that leads outside dir",
+      "providers": [
+        "file"
+      ],
+      "covers": [
+        "file:list",
+        "file:symlink-outside"
+      ],
+      "seed": {
+        "a": "SENTINEL-value"
+      },
+      "outside": {
+        "secret-outside": "SENTINEL-value outside"
+      },
+      "symlinks": {
+        "link-out": "../secret-outside"
+      },
+      "steps": [
+        {
+          "list": "",
+          "expect": {
+            "names": [
+              "a"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "file with fileFor sets and deletes through it, and list is unsupported",
+      "providers": [
+        "file"
+      ],
+      "covers": [
+        "file:file-for",
+        "unsupported",
+        "error:unsupported"
+      ],
+      "fileFor": {
+        "myapp/db": "myapp.db"
+      },
+      "steps": [
+        {
+          "set": "myapp/db",
+          "value": "SENTINEL-value",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "fileMode": "myapp.db",
+          "expect": {
+            "mode": "0600"
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "bytes": "SENTINEL-value"
+          }
+        },
+        {
+          "list": "",
+          "expect": {
+            "error": "unsupported"
+          }
+        },
+        {
+          "delete": "myapp/db",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "error": "not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "file delete of a name that is a folder is not an error and leaves it; set on it is not_found",
+      "providers": [
+        "file"
+      ],
+      "covers": [
+        "file:delete",
+        "delete:missing",
+        "error:not_found"
+      ],
+      "seed": {
+        "sub/x": "SENTINEL-value"
+      },
+      "steps": [
+        {
+          "delete": "sub",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "sub/x",
+          "expect": {
+            "bytes": "SENTINEL-value"
+          }
+        },
+        {
+          "set": "sub",
+          "value": "SENTINEL-value new",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "get": "sub/x",
+          "expect": {
+            "bytes": "SENTINEL-value"
+          }
+        }
+      ]
+    },
+    {
+      "name": "file set and delete refuse a dangling symlink that leads outside dir",
+      "providers": [
+        "file"
+      ],
+      "covers": [
+        "file:outside-dir",
+        "file:symlink-outside",
+        "error:not_found"
+      ],
+      "outside": {
+        "secret-outside": "SENTINEL-value outside"
+      },
+      "symlinks": {
+        "dangling-out": "../nowhere"
+      },
+      "steps": [
+        {
+          "set": "dangling-out",
+          "value": "changed",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "delete": "dangling-out",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "get": "dangling-out",
+          "expect": {
+            "error": "not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "file set replaces and delete removes a dangling symlink that leads inside dir",
+      "providers": [
+        "file"
+      ],
+      "covers": [
+        "file:set",
+        "file:delete",
+        "file:symlink-inside"
+      ],
+      "symlinks": {
+        "dangling-in": "missing-one",
+        "dangling-in-too": "missing-two"
+      },
+      "steps": [
+        {
+          "set": "dangling-in",
+          "value": "SENTINEL-value",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "dangling-in",
+          "expect": {
+            "bytes": "SENTINEL-value"
+          }
+        },
+        {
+          "delete": "dangling-in-too",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "list": "",
+          "expect": {
+            "names": [
+              "dangling-in"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

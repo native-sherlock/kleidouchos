@@ -7,7 +7,7 @@
       "seed": { "myapp/db": "SENTINEL-value" },
       "steps": [
         { "get": "myapp/db", "expect": { "bytes": "SENTINEL-value" } },
-        { "delete": "myapp/db" },
+        { "operator_delete": "myapp/db" },
         { "get": "myapp/db", "expect": { "error": "not_found" } }
       ]
     }

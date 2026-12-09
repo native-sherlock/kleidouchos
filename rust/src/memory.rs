@@ -3,12 +3,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-use crate::{BoxFuture, Config, Error, GetOptions, Kind, Secret, Store};
+use crate::{BoxFuture, CallOptions, Config, Error, GetOptions, Kind, Secret, Store};
 
-/// The map the store reads from, shared so that a test can change it between reads.
+/// The map the store reads and writes, shared so that a test can change it, and see
+/// the store's changes, between calls.
 pub type Values = Arc<RwLock<HashMap<String, Vec<u8>>>>;
 
-/// A store that reads from `values`. Changes to `values` are seen.
+/// A store that reads from `values`, and writes to it. Changes to `values` are seen.
 pub fn new(values: Values) -> Box<dyn Store> {
     Box::new(Memory(values))
 }
@@ -36,5 +37,31 @@ impl Store for Memory {
         Box::pin(std::future::ready(found.ok_or_else(|| {
             Error::new(Kind::NotFound, format!("no secret {name:?}"))
         })))
+    }
+
+    fn set<'a>(
+        &'a self,
+        name: &'a str,
+        value: &'a [u8],
+        _: CallOptions,
+    ) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move {
+            self.0
+                .write()
+                .unwrap()
+                .insert(name.to_owned(), value.to_vec());
+            Ok(())
+        })
+    }
+
+    fn delete<'a>(&'a self, name: &'a str, _: CallOptions) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move {
+            self.0.write().unwrap().remove(name);
+            Ok(())
+        })
+    }
+
+    fn list<'a>(&'a self, _: &'a str, _: CallOptions) -> BoxFuture<'a, Result<Vec<String>, Error>> {
+        Box::pin(async move { Ok(self.0.read().unwrap().keys().cloned().collect()) })
     }
 }

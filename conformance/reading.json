@@ -105,7 +105,7 @@
           "get": "myapp/db",
           "expect": { "fields": { "v": "SENTINEL-value one" } }
         },
-        { "set": { "myapp/db": "{\"v\":\"SENTINEL-value two\"}" } },
+        { "operator_set": { "myapp/db": "{\"v\":\"SENTINEL-value two\"}" } },
         {
           "get": "myapp/db",
           "expect": { "fields": { "v": "SENTINEL-value two" } }

@@ -2,6 +2,22 @@
 
 Every language is released at the same version, and one version means the same behaviour everywhere: the [specification](docs/specification.md) at that version, checked by the [conformance cases](conformance/). Below 1.0, a minor version can change behaviour; a patch version only fixes it.
 
+## 0.3.0
+
+### Added
+
+- **Every language:** `set`, `delete` and `list`, as the specification's [Writing, deleting and listing](docs/specification.md#writing-deleting-and-listing) says. `set` stores bytes, or fields as their JSON object. `delete` of a name the store does not hold is not an error. `list` gives every name that begins with a prefix, sorted. `file` and `memory` do all three; for now, `vault` and `aws-secrets-manager` answer `unsupported`.
+- **Every language:** the error kind `unsupported`, for a call a provider does not do. A provider written for reading only keeps working, and answers `unsupported` to the new calls.
+- **Every language:** `cached` passes `set` and `delete` through and drops the name, so a process reads back what it wrote. `list` passes through.
+
+### Changed
+
+- **Go:** `Open` and `Cached` return a `*Client`, which has every call, instead of a `Store`. A `*Client` is a `Store`, so code that keeps the result in a `Store` still builds; to write, keep the `*Client`. A provider's `Store` still needs only `Get`, and adds the new calls by implementing `Setter`, `Deleter` and `Lister`.
+- **TypeScript:** `Store` has `set`, `delete` and `list`, so an object of your own typed as `Store` needs them; a `Provider` does not. `cached` still takes a store with only `get`.
+- **Rust:** `Kind` has a new variant, `Unsupported`, so a `match` on `Kind` without a wildcard arm needs one. `Store`'s new methods have default bodies, so a provider of your own still builds.
+- **Python:** the protocol `Store` has `set`, `delete` and `list`, so a class of your own checked against it needs them; a `Provider` does not.
+- **`memory`, every language:** `set` and `delete` change the map the store was given, which the caller sees. In Python, a mapping that cannot be changed answers `unsupported`.
+
 ## 0.2.2 (2026-12-09)
 
 ### Changed

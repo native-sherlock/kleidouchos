@@ -1,14 +1,17 @@
 """What the conformance cases cannot check through the memory and file providers."""
 
 import asyncio
+import os
 import sys
 import threading
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
 import kleidouchos
 import kleidouchos.file
+import kleidouchos.memory
 from kleidouchos import Config, ErrorKind, KleidouchosError, Secret
 
 
@@ -137,3 +140,85 @@ def test_file_never_reads_outside_dir_through_a_directory_swapped_for_a_link(
     finally:
         stop.set()
         flipper.join()
+
+
+def test_memory_over_a_mapping_that_cannot_be_changed_cannot_set_or_delete() -> None:
+    async def main() -> None:
+        values = MappingProxyType({"a": b"SENTINEL-value"})
+        store = kleidouchos.open({"provider": "memory", "values": values})
+        for change in (store.set("a", b"SENTINEL-value two"), store.delete("a")):
+            with pytest.raises(KleidouchosError) as raised:
+                await change
+            assert raised.value.kind == "unsupported"
+        assert (await store.get("a")).bytes() == b"SENTINEL-value"
+        assert await store.list() == ["a"]
+
+    asyncio.run(main())
+
+
+def test_a_value_that_is_not_valid_text_is_invalid_value_and_not_in_the_error() -> None:
+    async def main() -> None:
+        store = kleidouchos.open({"provider": "memory"})
+        for value in ("\ud800SENTINEL-value", {"password": "\ud800SENTINEL-value"}):
+            with pytest.raises(KleidouchosError) as raised:
+                await store.set("a", value)
+            assert raised.value.kind == "invalid_value"
+            assert raised.value.__context__ is None and raised.value.__cause__ is None
+
+    asyncio.run(main())
+
+
+def test_cached_over_a_store_without_set_delete_and_list_answers_unsupported() -> None:
+    async def main() -> None:
+        # A Store written before set, delete and list existed.
+        store = kleidouchos.cached(_Hangs(), 60)  # type: ignore[arg-type]
+        for change in (store.set("a", b"x"), store.delete("a"), store.list()):
+            with pytest.raises(KleidouchosError) as raised:
+                await change
+            assert raised.value.kind == "unsupported"
+
+    asyncio.run(main())
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="the opened folder is checked on Linux"
+)
+@pytest.mark.parametrize("call", ["set", "delete"])
+def test_file_never_writes_or_deletes_outside_dir_through_a_link_swapped_in(
+    tmp_path: Path, call: str
+) -> None:
+    # sub is a link to a folder inside dir, then to one outside it, and so on: a check of the path
+    # followed by an act on it would reach outside dir.
+    dir = tmp_path / "dir"
+    (dir / "in").mkdir(parents=True)
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "x").write_text("out")
+    (dir / "sub").symlink_to("in")
+    stop = threading.Event()
+
+    def flip() -> None:
+        while not stop.is_set():
+            for target in ("../outside", "in"):
+                os.symlink(target, dir / "next")
+                os.replace(dir / "next", dir / "sub")
+
+    async def calls() -> None:
+        store = kleidouchos.open({"provider": "file", "dir": str(dir)})
+        for _ in range(2000):
+            try:
+                if call == "set":
+                    await store.set("sub/x", b"in")
+                else:
+                    await store.delete("sub/x")
+            except KleidouchosError as err:
+                assert err.kind == "not_found"
+
+    flipper = threading.Thread(target=flip)
+    flipper.start()
+    try:
+        asyncio.run(calls())
+    finally:
+        stop.set()
+        flipper.join()
+    assert os.listdir(tmp_path / "outside") == ["x"]
+    assert (tmp_path / "outside" / "x").read_text() == "out"

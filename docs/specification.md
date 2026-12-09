@@ -18,7 +18,22 @@ A `Secret` gives:
 - `bytes()`: the value as stored. On Vault and OpenBao, which hold fields rather than a value, what it gives is not specified.
 - `fields()`: the value as a map of strings. On Vault and OpenBao, the key-value store's own fields; elsewhere, the value parsed as a JSON object. A value that is not an object, a field that is not a string, or text that is not valid UTF-8, is an `invalid_value` error, not an empty map.
 
-kleidouchos only reads. Writing, deleting and listing are out of scope.
+## Writing, deleting and listing
+
+`set(name, value)` stores `value` under `name`. It creates the secret or replaces its value, and a later `get` returns the new value. `value` is bytes, or fields: a map of strings, stored as their JSON object, so `fields()` reads them back. When two `set`s on one name run at once, the store keeps one of the two values, and kleidouchos does not check which (no compare-and-set).
+
+`delete(name)` removes the secret. Afterwards, `get` is `not_found`, `list` leaves the name out, and `set` creates the secret again. Deleting a name the store does not hold is not an error. A store that keeps deleted secrets for a while, so they can be recovered, still does (Providers).
+
+`list(prefix)` returns every name the store holds that begins with `prefix`, sorted by their UTF-8 bytes. The provider fetches every page, so the list is complete. The empty prefix lists every name. A prefix is text, compared exactly, not a path, so a prefix that no name begins with gives an empty list.
+
+Each of the three stops the way `get` does: when the caller cancels it, and after 10 seconds unless the caller sets its own limit. A call that stopped ends as the Reading table says. Whether it changed the store first is not specified. An empty name is `not_found`, and so is any name `get` refuses as one the store does not accept.
+
+| Language | `set` | `delete` | `list` | Cancelling, and the caller's own limit |
+|---|---|---|---|---|
+| Go | `Set(ctx, name, value []byte)`, `SetFields(ctx, name, fields map[string]string)` | `Delete(ctx, name)` | `List(ctx, prefix) ([]string, error)` | the `context`, as for `Get` |
+| TypeScript | `set(name, value, options)`, where `value` is a `Uint8Array`, a `string` (stored as UTF-8) or a `Record<string, string>` of fields | `delete(name, options)` | `list(prefix, options) → string[]` | `options.signal` and `options.timeoutMs` |
+| Rust | `set(name, value: &[u8], CallOptions)`, `set_fields(name, &HashMap<String, String>, CallOptions)` | `delete(name, CallOptions)` | `list(prefix, CallOptions) → Vec<String>` | dropping the future, and `CallOptions::timeout` |
+| Python | `set(name, value, timeout=)`, where `value` is `bytes`, a `str` (stored as UTF-8) or a `Mapping[str, str]` of fields | `delete(name, timeout=)` | `list(prefix, timeout=) → list[str]` | cancelling the task, and `timeout=` |
 
 ## Errors
 
@@ -29,11 +44,12 @@ Every error is one of these kinds, so a caller can tell them apart without readi
 | `not_found` | The store has no secret by that name, or the name is not one the store accepts |
 | `denied` | The store refused the caller, after one fresh sign-in |
 | `unavailable` | The store could not be reached, or answered with an error of its own, or no credentials were found to call it with |
-| `invalid_value` | `fields()` was asked of a value that is not a UTF-8 JSON object of strings |
+| `invalid_value` | `fields()` was asked of a value that is not a UTF-8 JSON object of strings, or `set` was given a value the store cannot hold |
+| `unsupported` | The provider does not do this call, such as `list` on a `file` store with `fileFor` |
 | `unknown_provider` | The configuration names a provider that is not registered |
 | `invalid_config` | The configuration is missing a setting or has a wrong one |
 
-A read that stopped (Reading) is not an error of these kinds.
+A call that stopped (Reading) is not an error of these kinds.
 
 No error, log line or message ever holds a secret's value or a token.
 
@@ -42,6 +58,11 @@ No error, log line or message ever holds a secret's value or a token.
 The configuration is plain data, a JSON object, so it can come from environment variables, a file or a service's response. `provider` picks the provider; the other settings are the provider's own. Settings that only code can give, such as an HTTP client or `fileFor`, go in the same object in Go, TypeScript and Python, and through `Config::with(key, value)` in Rust, whose JSON values cannot hold them.
 
 `register(id, factory)` adds a provider, so another store can be supported without changing kleidouchos. The built-in providers register themselves: in Go, TypeScript and Python when their package or module is imported, in Rust when they are built in (Rules for every provider). Registering an id again replaces its provider, a built-in's too, so a test can put its own in its place.
+
+A provider supports only the calls it can do. Any other call is `unsupported`, so a provider written for reading only keeps working and answers `unsupported` to `set`, `delete` and `list`.
+- **Go:** a provider's `Store` has only `Get`. It adds the other calls by implementing `Setter`, `Deleter` and `Lister`. `Open` and `Cached` return a `*Client`, which has every call.
+- **TypeScript and Python:** a provider's methods other than `get` are optional.
+- **Rust:** `Store`'s other methods have default bodies that answer `unsupported`.
 
 ## Providers
 
@@ -52,17 +73,26 @@ The configuration is plain data, a JSON object, so it can come from environment 
 | `file` | `dir`; in code, an optional `fileFor(name)` | none | `<dir>/<fileFor(name)>`, by default `<dir>/<name>`. A name or a mapped path that leads outside `dir`, for example with `..` or a symlink, or that holds a NUL byte, is refused as `not_found`; a symlink that leaves `dir` and comes back into it is not specified. A `dir` that cannot be opened as a directory (it does not exist, is not one, or may not be searched) is `unavailable`; a file that may not be read is `denied`. Read afresh on every call, so a mounted Kubernetes Secret's updates are seen |
 | `memory` | `values`, in code, a map of names to values; without it, an empty store. TypeScript also accepts it as `secrets`, its older name | none | The map. For tests |
 
+Writing, deleting and listing, for each provider:
+
+| `provider` | `set` | `delete` | `list` |
+|---|---|---|---|
+| `vault`, `openbao` | `POST <address>/v1/<mount>/data/<name>` with the value's fields, as a new version. A value that is not a UTF-8 JSON object of strings is `invalid_value` | `DELETE <address>/v1/<mount>/metadata/<name>`: every version, for good | `LIST <address>/v1/<mount>/metadata/<folder>`, one folder at a time, from the folder the prefix is in. A folder that breaks `mount`'s rules gives an empty list |
+| `aws-secrets-manager` | `PutSecretValue`. When the secret is missing, `CreateSecret`. When it is awaiting deletion, `RestoreSecret` first, so between the restore and the put a read can return the deleted value. A UTF-8 value is stored as `SecretString`, any other as `SecretBinary` | `DeleteSecret` with AWS's default recovery window, so the secret can be restored in AWS for 30 days | `ListSecrets` with the `name` filter, every page. AWS's filter ignores case, so the prefix is checked again exactly. AWS's list can take a few minutes to show a name just set or deleted |
+| `file` | Writes `<dir>/<fileFor(name)>` to a new file whose name begins with `..`, then renames it into place. Folders missing inside `dir` are made. New files are `0600` and new folders `0700`. A path refused for a read is refused the same way. A `dir` or folder that may not be written, read-only ones included, is `denied` | Removes the file. Folders stay | Every regular file under `dir`, named by its path relative to `dir`, with `/` between folders. A symlink to a file inside `dir` counts as that file. Symlinks to folders are not followed. Entries whose name begins with `..` are left out: Kubernetes uses such names for its own entries, and `set` for files it has not finished. With `fileFor`, `unsupported`, as a path cannot be turned back into a name |
+| `memory` | Changes the map. The caller sees the change, as the store reads its map live | Removes the name from the map | The map's names |
+
 `fileFor` exists because a store's layout does not always match the names: a Kubernetes Secret's keys cannot contain `/`, so an app that mounts one maps `myapp/db` to a file such as `myapp.db`.
 
 ## Rules for every provider
 
 - Using one provider never installs another's dependencies. In TypeScript, kleidouchos is one npm package, `kleidouchos`, with one import path per provider (`kleidouchos/vault`, `kleidouchos/aws-secrets-manager`, `kleidouchos/file`, `kleidouchos/memory`), and AWS's SDK is an optional peer dependency that only `kleidouchos/aws-secrets-manager` needs. In Go, the core and `vault`, `file` and `memory` are one module with no dependencies, and `aws-secrets-manager` is a module of its own. In Rust, kleidouchos is one crate, `kleidouchos`: `file` and `memory` are always in, and `vault` and `aws-secrets-manager` are features, off by default. In Python, it is one package, `kleidouchos`, with one module per provider (`kleidouchos.vault`, `kleidouchos.aws_secrets_manager`, `kleidouchos.file`, `kleidouchos.memory`), and the extras `kleidouchos[vault]` and `kleidouchos[aws]` install the first two's dependencies.
-- No cache by default. A caching wrapper, `cached(store, ttl)`, is optional, and `fresh` always passes through it.
+- No cache by default. A caching wrapper, `cached(store, ttl)`, is optional, and `fresh` always passes through it. `set` and `delete` pass through it and drop the name from it, so a process reads back what it wrote itself; another process's cache keeps the old value until `ttl` runs out. `list` passes through it.
 - The HTTP client can be supplied, for a private certificate authority or a proxy: an `*http.Client` in Go, `fetch` in TypeScript, a `reqwest::Client` in Rust, an `httpx.AsyncClient` in Python. A provider built on its store's own SDK takes that SDK's own client where it takes one, as Rust's `aws-secrets-manager` does (`aws_secrets_manager::HttpClient`), since that SDK does not read `AWS_CA_BUNDLE`; where it takes none, it follows the SDK's own settings. A client of the wrong type is `invalid_config`.
 - A provider passes the conformance cases before it is released. `vault` is tested against both a real Vault and a real OpenBao in Docker, AWS Secrets Manager against AWS's own emulator, AWS Emulator, with its telemetry off.
 
 ## Out of scope
 
-- Writing, deleting and listing secrets.
+- Writing only when the value has not changed since it was read (compare-and-set).
 - Other stores, such as GCP Secret Manager and Azure Key Vault. They can be added as providers through `register`.
 - Rotation, and watching a secret for changes.

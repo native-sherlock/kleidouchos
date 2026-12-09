@@ -1,16 +1,30 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { test } from "node:test";
 import "../src/file.ts";
 import { KleidouchosError, open } from "../src/index.ts";
 import { bytesOf, conformance, merge } from "./runner.ts";
 
 conformance("file", async (c) => {
+  // Permissions do not stop root.
+  if (c.readOnly && process.getuid?.() === 0) return undefined;
   const root = await mkdtemp(join(tmpdir(), "kleidouchos-file-"));
   const dir = join(root, "dir");
+  const folders = new Set([dir]);
   const put = async (
     base: string,
     values: Record<string, never> | NonNullable<typeof c.seed>,
@@ -18,6 +32,12 @@ conformance("file", async (c) => {
     for (const [k, v] of Object.entries(values)) {
       await mkdir(dirname(join(base, k)), { recursive: true });
       await writeFile(join(base, k), bytesOf(v));
+      for (
+        let d = dirname(join(base, k));
+        d.startsWith(dir + sep);
+        d = dirname(d)
+      )
+        folders.add(d);
     }
   };
   await mkdir(dir);
@@ -25,14 +45,35 @@ conformance("file", async (c) => {
   await put(root, c.outside ?? {});
   for (const [link, target] of Object.entries(c.symlinks ?? {}))
     await symlink(target, join(dir, link));
+  if (c.readOnly) for (const d of folders) await chmod(d, 0o555);
   const fileFor = c.fileFor && ((name: string) => c.fileFor?.[name] ?? name);
   return {
     config: merge(
       { provider: "file", dir, ...(fileFor && { fileFor }) },
       c.config,
     ),
-    set: (values) => put(dir, values),
-    close: () => rm(root, { recursive: true, force: true }),
+    operatorSet: (values) => put(dir, values),
+    fileMode: async (path) =>
+      ((await stat(join(dir, path))).mode & 0o777).toString(8).padStart(4, "0"),
+    // Nothing outside dir was written, created or removed.
+    async afterSteps() {
+      const found: Record<string, Buffer> = {};
+      for (const p of await readdir(root, { recursive: true }))
+        if (
+          p !== "dir" &&
+          !p.startsWith(`dir${sep}`) &&
+          (await lstat(join(root, p))).isFile()
+        )
+          found[p.split(sep).join("/")] = await readFile(join(root, p));
+      const want: Record<string, Buffer> = {};
+      for (const [k, v] of Object.entries(c.outside ?? {}))
+        want[k] = Buffer.from(bytesOf(v));
+      assert.deepEqual(found, want);
+    },
+    async close() {
+      if (c.readOnly) for (const d of folders) await chmod(d, 0o755);
+      await rm(root, { recursive: true, force: true });
+    },
   };
 });
 
@@ -71,6 +112,44 @@ if (process.platform === "linux")
       assert.equal(outside, 0, "reads that returned the file outside dir");
     } finally {
       flipper.kill();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+// The same swap while writing and deleting must not lead either outside dir.
+if (process.platform === "linux")
+  test("file: a directory swapped for a link while writing never writes or deletes outside dir", async () => {
+    const root = await mkdtemp(join(tmpdir(), "kleidouchos-file-"));
+    const dir = join(root, "dir");
+    await mkdir(join(dir, "sub"), { recursive: true });
+    await mkdir(join(root, "outside"));
+    await writeFile(join(root, "outside/x"), "out");
+    await symlink("../outside", join(dir, "link"));
+    // As above; a set may make sub while it is away, so a swap that fails is skipped.
+    const flip = `const { renameSync } = require("node:fs");
+      const swap = [["sub", "held"], ["link", "sub"], ["sub", "link"], ["held", "sub"]];
+      for (;;) for (const [from, to] of swap) try { renameSync(from, to); } catch {}`;
+    const flipper = spawn(process.execPath, ["-e", flip], {
+      cwd: dir,
+      stdio: "ignore",
+    });
+    const notFound = (err: unknown) => {
+      if (!(err instanceof KleidouchosError && err.kind === "not_found"))
+        throw err;
+    };
+    try {
+      const store = open({ provider: "file", dir });
+      for (let i = 0; i < 1000; i++) {
+        await store.set("sub/x", "in").catch(notFound);
+        await store.delete("sub/x").catch(notFound);
+      }
+    } finally {
+      flipper.kill();
+    }
+    try {
+      assert.deepEqual(await readdir(join(root, "outside")), ["x"]);
+      assert.equal(await readFile(join(root, "outside/x"), "utf8"), "out");
+    } finally {
       await rm(root, { recursive: true, force: true });
     }
   });

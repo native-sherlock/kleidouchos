@@ -1,7 +1,7 @@
 [project]
 name = "kleidouchos"
 version = "0.2.2"
-description = "Read secrets through one small interface, from the store your configuration names."
+description = "Read, write, delete and list secrets through one small interface, in the store your configuration names."
 license = "MIT"
 license-files = ["LICENSE"]
 readme = "README.md"

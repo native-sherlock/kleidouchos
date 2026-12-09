@@ -237,7 +237,7 @@ for (const which of ["vault", "openbao"] as const) {
 
     const fx: Fixture = {
       config,
-      set: put,
+      operatorSet: put,
       async revokeToken() {
         await api(address, "POST", "auth/token/revoke", { token: lastToken });
       },

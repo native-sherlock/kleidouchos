@@ -19,9 +19,11 @@ type cache struct {
 }
 
 // Cached keeps each secret for ttl. A read with Fresh set skips the cache and
-// refreshes it. Errors are not kept.
-func Cached(store Store, ttl time.Duration) Store {
-	return &cache{store: store, ttl: ttl, m: map[string]entry{}}
+// refreshes it. Errors are not kept. Set and Delete pass through to store and
+// drop the name, whether they succeed or not; List passes through. A call store
+// lacks is unsupported.
+func Cached(store Store, ttl time.Duration) *Client {
+	return &Client{&cache{store: store, ttl: ttl, m: map[string]entry{}}}
 }
 
 func (c *cache) Get(ctx context.Context, name string, opts *GetOptions) (*Secret, error) {
@@ -42,4 +44,36 @@ func (c *cache) Get(ctx context.Context, name string, opts *GetOptions) (*Secret
 	c.m[name] = entry{s, time.Now().Add(c.ttl)}
 	c.mu.Unlock()
 	return s, nil
+}
+
+func (c *cache) Set(ctx context.Context, name string, value []byte) error {
+	defer c.drop(name)
+	s, ok := c.store.(Setter)
+	if !ok {
+		return unsupported("set")
+	}
+	return s.Set(ctx, name, value)
+}
+
+func (c *cache) Delete(ctx context.Context, name string) error {
+	defer c.drop(name)
+	d, ok := c.store.(Deleter)
+	if !ok {
+		return unsupported("delete")
+	}
+	return d.Delete(ctx, name)
+}
+
+func (c *cache) List(ctx context.Context, prefix string) ([]string, error) {
+	l, ok := c.store.(Lister)
+	if !ok {
+		return nil, unsupported("list")
+	}
+	return l.List(ctx, prefix)
+}
+
+func (c *cache) drop(name string) {
+	c.mu.Lock()
+	delete(c.m, name)
+	c.mu.Unlock()
 }
