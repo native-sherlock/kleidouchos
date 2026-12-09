@@ -46,6 +46,23 @@ Each of the three stops the way `get` does: when the caller cancels it, and afte
 | Rust | `set(name, value: &[u8], CallOptions)`, `set_fields(name, &HashMap<String, String>, CallOptions)` | `delete(name, CallOptions)` | `list(prefix, CallOptions) → Vec<String>` | dropping the future, and `CallOptions::timeout` |
 | Python | `set(name, value, timeout=)`, where `value` is `bytes`, a `str` (stored as UTF-8) or a `Mapping[str, str]` of fields | `delete(name, timeout=)` | `list(prefix, timeout=) → list[str]` | cancelling the task, and `timeout=` |
 
+## Watching
+
+`watch(store, name, options)` follows a secret's value. It reads the secret at once, then again every `options.interval`: 60 seconds by default, and zero or less means the default. Every read is `fresh`, so no cache hides a change. The next read starts `interval` after the last one ended, so one watch never has two reads at once.
+
+It gives the current value first, then each value that differs from the last one it gave: other bytes, or, on Vault and OpenBao, other fields. A write of the same value is not a change. A secret the store does not hold is given as `not_found`, once, since a deletion is a change; a value given after it is a change again.
+
+A read that is `unavailable`, or that stops at its 10-second limit, gives nothing, and the next interval reads again. Any other error is the watch's last event: it ends. A watch runs until its caller stops it, and stopping ends it without an error.
+
+`watch` is built from `get`, so it works the same on every store, a provider's own included, and a provider adds nothing for it. Each read is one call to the store: on AWS, one watch at the default interval makes about 43,200 calls a month, about $0.22 at AWS's price of $0.05 per 10,000 calls.
+
+| Language | Watching | A value; `not_found` | The error that ends it | Stopping it |
+|---|---|---|---|---|
+| Go | `Watch(ctx, store, name, &WatchOptions{Interval: d})`, an `iter.Seq2[*Secret, error]` | `(secret, nil)`; `(nil, err)` of kind `not_found`, and the loop goes on | `(nil, err)` of any other kind, the last item | cancelling `ctx`, or leaving the loop |
+| TypeScript | `watch(store, name, { intervalMs, signal })`, an `AsyncIterable<Secret \| null>` | a `Secret`; `null` | thrown by the loop | `signal`, or leaving the loop |
+| Rust | `watch(&store, name, WatchOptions { interval, ..Default::default() })`, a `Watch` whose `next().await` gives `Option<Result<Secret, Error>>` | `Some(Ok(secret))`; `Some(Err(e))` of kind `NotFound`, and it goes on | `Some(Err(e))` of any other kind, then `None` | dropping the `Watch` |
+| Python | `watch(store, name, interval=60.0)`, an `AsyncIterator[Secret \| None]` | a `Secret`; `None` | raised by the loop | leaving the loop, or cancelling its task, which raises `asyncio.CancelledError` as any cancelled task does |
+
 ## Errors
 
 Every error is one of these kinds, so a caller can tell them apart without reading messages:
@@ -107,7 +124,7 @@ The previous value, for each provider:
 ## Rules for every provider
 
 - Using one provider never installs another's dependencies. In TypeScript, kleidouchos is one npm package, `kleidouchos`, with one import path per provider (`kleidouchos/vault`, `kleidouchos/aws-secrets-manager`, `kleidouchos/file`, `kleidouchos/memory`), and AWS's SDK is an optional peer dependency that only `kleidouchos/aws-secrets-manager` needs. In Go, the core and `vault`, `file` and `memory` are one module with no dependencies, and `aws-secrets-manager` is a module of its own. In Rust, kleidouchos is one crate, `kleidouchos`: `file` and `memory` are always in, and `vault` and `aws-secrets-manager` are features, off by default. In Python, it is one package, `kleidouchos`, with one module per provider (`kleidouchos.vault`, `kleidouchos.aws_secrets_manager`, `kleidouchos.file`, `kleidouchos.memory`), and the extras `kleidouchos[vault]` and `kleidouchos[aws]` install the first two's dependencies.
-- No cache by default. A caching wrapper, `cached(store, ttl)`, is optional, and `fresh` always passes through it. `set` and `delete` pass through it and drop the name from it, so a process reads back what it wrote itself; another process's cache keeps the old value until `ttl` runs out. `list` and a read of `previous` pass through it.
+- No cache by default. A caching wrapper, `cached(store, ttl)`, is optional, and `fresh` always passes through it. `set` and `delete` pass through it and drop the name from it, so a process reads back what it wrote itself; another process's cache keeps the old value until `ttl` runs out. `list` and a read of `previous` pass through it, and `watch` reads with `fresh`, so through it too.
 - The HTTP client can be supplied, for a private certificate authority or a proxy: an `*http.Client` in Go, `fetch` in TypeScript, a `reqwest::Client` in Rust, an `httpx.AsyncClient` in Python. A provider built on its store's own SDK takes that SDK's own client where it takes one, as Rust's `aws-secrets-manager` does (`aws_secrets_manager::HttpClient`), since that SDK does not read `AWS_CA_BUNDLE`; where it takes none, it follows the SDK's own settings. A client of the wrong type is `invalid_config`.
 - A provider passes the conformance cases before it is released. `vault` is tested against both a real Vault and a real OpenBao in Docker, AWS Secrets Manager against AWS's own emulator, AWS Emulator, with its telemetry off.
 
@@ -117,4 +134,4 @@ The previous value, for each provider:
 - Other stores, such as GCP Secret Manager and Azure Key Vault. They can be added as providers through `register`.
 - Asking a store to rotate a secret, as AWS's `RotateSecret` does: only AWS has it. Rotation in kleidouchos is a writer's `set`, and a reader's `fresh` read or read of `previous`.
 - Versions other than the current and the previous value: their names and numbers differ in every store.
-- Watching a secret for changes.
+- A store's own push of changes (AWS EventBridge, GCP Pub/Sub, Azure Event Grid): each needs infrastructure outside the app, so `watch` polls instead.
