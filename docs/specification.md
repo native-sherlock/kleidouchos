@@ -60,8 +60,8 @@ A read that is `unavailable`, or that stops at its 10-second limit, gives nothin
 |---|---|---|---|---|
 | Go | `Watch(ctx, store, name, &WatchOptions{Interval: d})`, an `iter.Seq2[*Secret, error]` | `(secret, nil)`; `(nil, err)` of kind `not_found`, and the loop goes on | `(nil, err)` of any other kind, the last item | cancelling `ctx`, or leaving the loop |
 | TypeScript | `watch(store, name, { intervalMs, signal })`, an `AsyncIterable<Secret \| null>` | a `Secret`; `null` | thrown by the loop | `signal`, or leaving the loop |
-| Rust | `watch(&store, name, WatchOptions { interval, ..Default::default() })`, a `Watch` whose `next().await` gives `Option<Result<Secret, Error>>` | `Some(Ok(secret))`; `Some(Err(e))` of kind `NotFound`, and it goes on | `Some(Err(e))` of any other kind, then `None` | dropping the `Watch` |
-| Python | `watch(store, name, interval=60.0)`, an `AsyncIterator[Secret \| None]` | a `Secret`; `None` | raised by the loop | leaving the loop, or cancelling its task, which raises `asyncio.CancelledError` as any cancelled task does |
+| Rust | `watch(&store, name, WatchOptions { interval })`, a `Watch` whose `next().await` gives `Option<Result<Secret, Error>>` | `Some(Ok(secret))`; `Some(Err(e))` of kind `NotFound`, and it goes on | `Some(Err(e))` of any other kind, then `None` | dropping the `Watch` |
+| Python | `watch(store, name, interval=60.0)`, an `AsyncGenerator[Secret \| None, None]`, whose `aclose()` stops it at once | a `Secret`; `None` | raised by the loop | leaving the loop, or cancelling its task, which raises `asyncio.CancelledError` as any cancelled task does |
 
 ## Errors
 

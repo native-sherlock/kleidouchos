@@ -255,3 +255,82 @@ def test_memory_previous_ignores_direct_changes_until_a_set_replaces_nothing() -
         assert raised.value.kind == "not_found"
 
     asyncio.run(main())
+
+
+class _FailsOnce:
+    """Its first read is unavailable, or hangs, as the config's failure says; later reads give a value."""
+
+    def __init__(self, config: Config) -> None:
+        self._failure = config["failure"]
+        self._reads = 0
+
+    async def get(self, name: str, *, fresh: bool) -> Secret:
+        self._reads += 1
+        if self._reads == 1:
+            if self._failure == "hangs":
+                await asyncio.Future[None]()
+            raise KleidouchosError("unavailable", "the store could not be reached")
+        return Secret(b"SENTINEL-value")
+
+
+kleidouchos.register("fails-once", _FailsOnce)
+
+
+async def _turns() -> None:
+    """Ample turns of the loop for a timer that is due to fire, and what it wakes to run."""
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize("failure", ["unavailable", "hangs"])
+def test_watch_reads_again_at_the_next_interval_after_a_read_that_failed(
+    failure: str,
+) -> None:
+    async def main() -> None:
+        loop = asyncio.get_running_loop()
+        assert isinstance(loop, _Clock)
+        store = kleidouchos.open({"provider": "fails-once", "failure": failure})
+        events = kleidouchos.watch(store, "x", 1)
+        event = asyncio.ensure_future(anext(events))
+        await _turns()  # the first read starts, at 0s
+        # A read that hangs ends at its 10-second limit; an unavailable one, at once.
+        failed = 10.0 if failure == "hangs" else 0.0
+        for skipped, done in (
+            (failed, False),
+            (failed + 0.9, False),
+            (failed + 1.1, True),
+        ):
+            loop.skipped = skipped
+            await _turns()
+            assert event.done() == done, f"at {skipped}s"
+        secret = event.result()
+        assert secret is not None and secret.bytes() == b"SENTINEL-value"
+        await events.aclose()
+
+    asyncio.run(main(), loop_factory=_Clock)
+
+
+@pytest.mark.parametrize("interval", [0, -1])
+def test_watch_of_an_interval_of_zero_or_less_reads_every_60_seconds(
+    interval: float,
+) -> None:
+    async def main() -> None:
+        loop = asyncio.get_running_loop()
+        assert isinstance(loop, _Clock)
+        values = {"x": "one"}
+        events = kleidouchos.watch(
+            kleidouchos.open({"provider": "memory", "values": values}), "x", interval
+        )
+        first = await anext(events)
+        assert first is not None and first.bytes() == b"one"
+        values["x"] = "two"
+        event = asyncio.ensure_future(anext(events))
+        for skipped, done in ((59.9, False), (60.1, True)):
+            loop.skipped = skipped
+            await _turns()
+            assert event.done() == done, f"at {skipped}s"
+        second = event.result()
+        assert second is not None and second.bytes() == b"two"
+        await events.aclose()
+
+    asyncio.run(main(), loop_factory=_Clock)

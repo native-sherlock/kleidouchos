@@ -38,10 +38,12 @@ pub mod memory;
 mod secret;
 #[cfg(feature = "vault")]
 pub mod vault;
+mod watch;
 
 pub use cached::cached;
 pub use config::Config;
 pub use secret::Secret;
+pub use watch::{Watch, WatchOptions, watch};
 
 /// How long a call may take when the caller sets no limit of its own.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);

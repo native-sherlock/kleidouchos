@@ -11,8 +11,8 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use kleidouchos::{
-    BoxFuture, CallOptions, Config, Error, GetOptions, Secret, Store, Version, cached, file,
-    memory, open, register,
+    BoxFuture, CallOptions, Config, Error, GetOptions, Secret, Store, Version, Watch, WatchOptions,
+    cached, file, memory, open, register, watch,
 };
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
@@ -382,6 +382,9 @@ async fn run_case(case: &Value, fx: &Fixture) -> Outcome {
         store = cached(store, Duration::from_millis(ms));
     }
     let store: Arc<dyn Store> = store.into();
+    // The case's watch, inside the pull of its next event, which a `none` step leaves
+    // waiting for the next `next` step. Dropped, and so stopped, when the case ends.
+    let mut watching: Option<Pull> = None;
     for (i, step) in case["steps"].as_array().into_iter().flatten().enumerate() {
         let options = CallOptions {
             timeout: step["limitMs"].as_u64().map(Duration::from_millis),
@@ -464,13 +467,44 @@ async fn run_case(case: &Value, fx: &Fixture) -> Outcome {
                 reads.spawn(async move { read(&*store, &name, &step).await });
             }
             reads.join_all().await.into_iter().collect()
+        } else if let Some(name) = step["watch"].as_str() {
+            let interval = Duration::from_millis(step["intervalMs"].as_u64().unwrap_or(0));
+            let options = WatchOptions { interval };
+            watching = Some(pull(watch(&store, &fx.qualify(name), options)));
+            Ok(())
+        } else if let Some(expect) = step.get("next") {
+            let Some(pending) = watching.as_mut() else {
+                return Outcome::Failed(format!("step {i}: no watch is running"));
+            };
+            let within = Duration::from_millis(step["withinMs"].as_u64().unwrap_or(5000));
+            match tokio::time::timeout(within, pending).await {
+                Err(_) if expect["none"] == true => Ok(()),
+                Err(_) => Err(format!("no event within {within:?}")),
+                Ok((mut w, event)) => {
+                    let checked = want_event(expect, event, &mut w).await;
+                    watching = Some(pull(w));
+                    checked
+                }
+            }
+        } else if step.get("stop_watch").is_some() {
+            let Some(pending) = watching.take() else {
+                return Outcome::Failed(format!("step {i}: no watch is running"));
+            };
+            // Rust stops a watch by dropping it, which gives no error.
+            let start = Instant::now();
+            drop(pending);
+            match start.elapsed() < Duration::from_secs(1) {
+                true => Ok(()),
+                false => Err("the watch took over a second to stop".into()),
+            }
         } else {
             Err(format!("unknown step {step}"))
         };
         if let Err(why) = checked {
             return Outcome::Failed(format!("step {i}: {why}"));
         }
-        if let Some(want) = step["expect"]["signins"].as_u64() {
+        let signins = &step["expect"]["signins"];
+        if let Some(want) = signins.as_u64().or(step["next"]["signins"].as_u64()) {
             match fx.signins() {
                 Some(got) if got == want => {}
                 Some(got) => {
@@ -509,6 +543,11 @@ async fn read(store: &dyn Store, name: &str, step: &Value) -> Result<(), String>
             Err(e) => want_kind(&e, kind),
         };
     }
+    want_value(&secret, expect)
+}
+
+/// Checks a value against `expect`'s `bytes`, `base64` and `fields`.
+fn want_value(secret: &Secret, expect: &Value) -> Result<(), String> {
     let want_bytes = match (&expect["bytes"], &expect["base64"]) {
         (Value::String(s), _) => Some(s.clone().into_bytes()),
         (_, Value::String(b)) => Some(base64(b)),
@@ -526,6 +565,42 @@ async fn read(store: &dyn Store, name: &str, step: &Value) -> Result<(), String>
         }
     }
     Ok(())
+}
+
+/// A watch's next event, with the watch handed back, so a pull left waiting can be finished later.
+type Pull<'s> = BoxFuture<'s, (Watch<'s>, Option<Result<Secret, Error>>)>;
+
+fn pull(mut watching: Watch<'_>) -> Pull<'_> {
+    Box::pin(async move {
+        let event = watching.next().await;
+        (watching, event)
+    })
+}
+
+/// Checks a watch's event against a `next` step's `expect`; for `ended`, also that the watch then ends.
+async fn want_event(
+    expect: &Value,
+    event: Option<Result<Secret, Error>>,
+    watching: &mut Watch<'_>,
+) -> Result<(), String> {
+    let event = event.ok_or("the watch ended")?;
+    if expect["none"] == true {
+        return Err("want no event, got one".into());
+    }
+    if let Some(kind) = expect["ended"].as_str() {
+        let e = event.err().ok_or("want the watch ended, got a value")?;
+        want_kind(&e, kind)?;
+        return match tokio::time::timeout(Duration::from_secs(1), watching.next()).await {
+            Ok(None) => Ok(()),
+            _ => Err("the watch went on after its error".into()),
+        };
+    }
+    match (event, expect["error"].as_str()) {
+        (Err(e), Some(kind)) => want_kind(&e, kind),
+        (Ok(_), Some(kind)) => Err(format!("want error {kind}, got a value")),
+        (Err(e), None) => Err(format!("unexpected error: {e}")),
+        (Ok(secret), None) => want_value(&secret, expect),
+    }
 }
 
 /// Runs one call as the step says: dropped before it is polled for `signal:

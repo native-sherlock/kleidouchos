@@ -14,7 +14,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Coroutine, Iterator
+from collections.abc import AsyncGenerator, Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -194,30 +194,91 @@ async def run(
         assert err.kind == case.get("expectOpen", {}).get("error"), f"open: {err!r}"
         return
     assert "expectOpen" not in case, "open should have failed"
-    for step in case["steps"]:
-        if "operator_set" in step:
-            set_values(step["operator_set"])
-        elif step.get("revoke_token") and revoke_token:
-            revoke_token()
-        elif "operator_delete" in step and delete:
-            delete(step["operator_delete"])
-        elif "fileMode" in step:
-            mode = (Path(config["dir"]) / step["fileMode"]).stat().st_mode & 0o777
-            assert f"{mode:04o}" == step["expect"]["mode"], f"{step['fileMode']} mode"
-        elif not CALLS & step.keys():
-            pytest.skip(f"the fixture has no {next(iter(step))}")
-        elif "signins" in step["expect"] and signins is None:
-            pytest.skip("the store has no sign-ins")
-        else:
-            calls = (
-                call(store, step, namespace) for _ in range(step.get("concurrent", 1))
-            )
-            await asyncio.gather(*calls)
-            if signins and "signins" in step["expect"]:
-                assert signins() == step["expect"]["signins"], "sign-ins differ"
+    watch: Watch | None = None
+    try:
+        for step in case["steps"]:
+            expect = step.get("expect", step.get("next", {}))
+            if "operator_set" in step:
+                set_values(step["operator_set"])
+            elif step.get("revoke_token") and revoke_token:
+                revoke_token()
+            elif "operator_delete" in step and delete:
+                delete(step["operator_delete"])
+            elif "fileMode" in step:
+                mode = (Path(config["dir"]) / step["fileMode"]).stat().st_mode & 0o777
+                assert f"{mode:04o}" == expect["mode"], f"{step['fileMode']} mode"
+            elif not (CALLS | WATCHING) & step.keys():
+                pytest.skip(f"the fixture has no {next(iter(step))}")
+            elif "signins" in expect and signins is None:
+                pytest.skip("the store has no sign-ins")
+            elif "watch" in step:
+                name = namespace + step["watch"] if step["watch"] else ""
+                events = kleidouchos.watch(store, name, step["intervalMs"] / 1000)
+                watch = Watch(events)
+            elif "next" in step:
+                assert watch, "no watch has started"
+                await watch.next(expect, step.get("withinMs", 5000) / 1000)
+            elif "stop_watch" in step:
+                assert watch, "no watch has started"
+                async with asyncio.timeout(1):
+                    await watch.stop()
+                with pytest.raises(StopAsyncIteration):
+                    await anext(watch.events)
+            else:
+                calls = (
+                    call(store, step, namespace)
+                    for _ in range(step.get("concurrent", 1))
+                )
+                await asyncio.gather(*calls)
+            if signins and "signins" in expect:
+                assert signins() == expect["signins"], "sign-ins differ"
+    finally:
+        if watch:
+            await watch.stop()
 
 
 CALLS = {"get", "set", "delete", "list"}
+WATCHING = {"watch", "next", "stop_watch"}
+
+
+class Watch:
+    """The case's one watch, and the read of its next event, which a none step leaves pending."""
+
+    def __init__(self, events: AsyncGenerator[Secret | None, None]) -> None:
+        self.events = events
+        self.pending: asyncio.Future[Secret | None] | None = None
+
+    async def next(self, expect: dict[str, Any], within: float) -> None:
+        if self.pending is None:
+            self.pending = asyncio.ensure_future(anext(self.events))
+        done, _ = await asyncio.wait({self.pending}, timeout=within)
+        if expect.get("none"):
+            assert not done, "the watch gave an event"
+            return
+        assert done, f"no event within {within}s"
+        event, self.pending = self.pending, None
+        try:
+            result = event.result()
+        except KleidouchosError as err:
+            assert_no_secret(err)
+            assert err.kind == expect.get("ended"), f"unexpected error: {err!r}"
+            with pytest.raises(StopAsyncIteration):
+                await anext(self.events)
+            return
+        assert "ended" not in expect, "the watch should have ended"
+        if "error" in expect:  # not_found, which Python gives as None
+            assert result is None, "want not_found"
+        else:
+            assert result is not None, "want a value, not not_found"
+            check_secret(result, expect)
+
+    async def stop(self) -> None:
+        """Stops the watch as its caller would: cancels the read of it in flight, then closes it."""
+        if self.pending:
+            self.pending.cancel()
+            await asyncio.wait({self.pending})
+            self.pending = None
+        await self.events.aclose()
 
 
 async def call(store: Store, step: dict[str, Any], namespace: str) -> None:
@@ -264,6 +325,11 @@ async def call(store: Store, step: dict[str, Any], namespace: str) -> None:
         assert result is None
     if "names" in expect:
         assert [n.removeprefix(namespace) for n in result] == expect["names"]
+    check_secret(result, expect)
+
+
+def check_secret(result: Any, expect: dict[str, Any]) -> None:
+    """Checks a value against the expect's bytes, base64, fields or fieldsError, if it has one."""
     if "bytes" in expect:
         assert result.bytes() == expect["bytes"].encode()
     if "base64" in expect:

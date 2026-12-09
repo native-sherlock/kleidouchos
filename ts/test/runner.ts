@@ -8,7 +8,9 @@ import {
   cached,
   KleidouchosError,
   open,
+  type Secret,
   type Store,
+  watch,
 } from "../src/index.ts";
 
 type Value = string | { base64: string };
@@ -24,6 +26,8 @@ type Expect = {
   stopped?: boolean;
   elapsedMs?: { min: number; max: number };
   signins?: number;
+  none?: boolean;
+  ended?: string;
 };
 type Step = {
   get?: string;
@@ -41,6 +45,11 @@ type Step = {
   operator_set?: Record<string, Value>;
   operator_delete?: string;
   revoke_token?: boolean;
+  watch?: string;
+  intervalMs?: number;
+  next?: Expect;
+  withinMs?: number;
+  stop_watch?: boolean;
 };
 export type Case = {
   name: string;
@@ -126,10 +135,13 @@ export function conformance(
       for (const k of ["log", "info", "warn", "error", "debug"] as const)
         console[k] = (...a: unknown[]) =>
           void logs.push(a.map(String).join(" "));
+      // Stops the case's watch, at its stop_watch step or when the case ends.
+      const stopWatch = new AbortController();
       try {
-        await run(c, fx, logs);
+        await run(c, fx, logs, stopWatch);
         await fx.afterSteps?.();
       } finally {
+        stopWatch.abort();
         Object.assign(console, saved);
         await fx.close();
       }
@@ -137,7 +149,12 @@ export function conformance(
   }
 }
 
-async function run(c: Case, fx: Fixture, logs: string[]) {
+async function run(
+  c: Case,
+  fx: Fixture,
+  logs: string[],
+  stopWatch: AbortController,
+) {
   let s: Store;
   try {
     s = open(fx.config);
@@ -153,8 +170,21 @@ async function run(c: Case, fx: Fixture, logs: string[]) {
   const ns = fx.namespace ?? "";
   // An empty name stays empty, so the empty-name rule is what a step tests.
   const named = (name: string) => (name === "" ? name : ns + name);
+  // The case's one watch, and the pull a `none` step leaves pending for the next `next`.
+  let events: AsyncIterator<Secret | null> | undefined;
+  let pending: Promise<Event> | undefined;
+  const pull = async (ms: number) => {
+    assert.ok(events, "no watch started");
+    pending ??= events.next().then(
+      (r) => ({ r }),
+      (e) => ({ e }),
+    );
+    const event = await within(pending, ms);
+    if (event) pending = undefined;
+    return event;
+  };
   for (const step of c.steps ?? []) {
-    const expect = step.expect ?? {};
+    const expect = step.expect ?? step.next ?? {};
     const call = <T>(
       work: (options: CallOptions) => Promise<T>,
       check: (result: T) => void = () => {},
@@ -163,7 +193,38 @@ async function run(c: Case, fx: Fixture, logs: string[]) {
     else if (step.operator_delete !== undefined)
       await fx.operatorDelete?.(step.operator_delete);
     else if (step.revoke_token) await fx.revokeToken?.();
-    else if (step.fileMode !== undefined)
+    else if (step.watch !== undefined)
+      events = watch(s, named(step.watch), {
+        intervalMs: step.intervalMs,
+        signal: stopWatch.signal,
+      });
+    else if (step.next) {
+      const event = await pull(step.withinMs ?? 5000);
+      if (!event) assert.ok(expect.none, "the watch gave no event in time");
+      else if ("e" in event) {
+        assert.ok(expect.ended, `the watch ended: ${event.e}`);
+        assertNoSecret(event.e, logs);
+        assert.ok(event.e instanceof KleidouchosError, `${event.e}`);
+        assert.equal(event.e.kind, expect.ended);
+        const end = await pull(1000);
+        assert.ok(end && "r" in end && end.r.done, "the watch did not end");
+      } else {
+        assert.ok(!expect.none, "the watch gave an event");
+        assert.ok(!event.r.done, "the watch ended");
+        assert.equal(expect.ended, undefined, "the watch should have ended");
+        if (event.r.value === null) assert.equal(expect.error, "not_found");
+        else {
+          assert.equal(expect.error, undefined, `expected ${expect.error}`);
+          checkSecret(event.r.value, expect, logs);
+        }
+      }
+      assertNoSecret(undefined, logs);
+    } else if (step.stop_watch) {
+      stopWatch.abort();
+      const event = await pull(1000);
+      assert.ok(event, "the watch did not end within a second");
+      assert.ok("r" in event && event.r.done, "the watch did not end cleanly");
+    } else if (step.fileMode !== undefined)
       assert.equal(await fx.fileMode?.(step.fileMode), expect.mode);
     else if (step.set !== undefined) {
       const { set: name, value = "" } = step;
@@ -197,32 +258,43 @@ async function run(c: Case, fx: Fixture, logs: string[]) {
         call(
           (o) =>
             s.get(name, { ...o, fresh: step.fresh, version: step.version }),
-          (secret) => {
-            if (expect.bytes !== undefined || expect.base64 !== undefined) {
-              const want = bytesOf(
-                expect.bytes ?? { base64: expect.base64 as string },
-              );
-              assert.deepEqual(Buffer.from(secret.bytes()), Buffer.from(want));
-            }
-            if (expect.fields) assert.deepEqual(secret.fields(), expect.fields);
-            if (expect.fieldsError) {
-              assert.throws(
-                () => secret.fields(),
-                (err: unknown) => {
-                  assert.ok(err instanceof KleidouchosError);
-                  assert.equal(err.kind, expect.fieldsError);
-                  assertNoSecret(err, logs);
-                  return true;
-                },
-              );
-            }
-          },
+          (secret) => checkSecret(secret, expect, logs),
         );
       await Promise.all(Array.from({ length: step.concurrent ?? 1 }, once));
     }
     if (expect.signins !== undefined)
       assert.equal(fx.signins?.(), expect.signins);
   }
+}
+
+/** Checks a secret's value against `expect`: its bytes, its fields, or the error `fields()` gives. */
+function checkSecret(secret: Secret, expect: Expect, logs: string[]) {
+  if (expect.bytes !== undefined || expect.base64 !== undefined) {
+    const want = bytesOf(expect.bytes ?? { base64: expect.base64 as string });
+    assert.deepEqual(Buffer.from(secret.bytes()), Buffer.from(want));
+  }
+  if (expect.fields) assert.deepEqual(secret.fields(), expect.fields);
+  if (expect.fieldsError) {
+    assert.throws(
+      () => secret.fields(),
+      (err: unknown) => {
+        assert.ok(err instanceof KleidouchosError);
+        assert.equal(err.kind, expect.fieldsError);
+        assertNoSecret(err, logs);
+        return true;
+      },
+    );
+  }
+}
+
+type Event = { r: IteratorResult<Secret | null> } | { e: unknown };
+
+/** `p`'s outcome, or undefined if it takes longer than `ms`. */
+function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    p.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
 }
 
 /** Makes one call as a step says (its signal and limit), and checks how it ended against `expect`. */

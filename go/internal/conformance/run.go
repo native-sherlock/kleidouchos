@@ -2,10 +2,12 @@ package conformance
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"maps"
 	"os"
@@ -95,11 +97,21 @@ func runCase(t *testing.T, c *Case, fx Fixture) {
 	if c.Cached != nil {
 		store = kleidouchos.Cached(store, time.Duration(c.Cached.TtlMs)*time.Millisecond)
 	}
+	var ops sync.Mutex // held by an operator's change and by each read of the watch
+	var w *watcher
+	defer func() {
+		if w != nil {
+			w.end(t, len(c.Steps))
+		}
+	}()
 	for i, s := range c.Steps {
 		switch {
 		case s.OperatorSet != nil:
 			for n, v := range s.OperatorSet {
-				if err := fx.Set(n, v); err != nil {
+				ops.Lock()
+				err := fx.Set(n, v)
+				ops.Unlock()
+				if err != nil {
 					stepFailed(t, i, err)
 				}
 			}
@@ -126,6 +138,16 @@ func runCase(t *testing.T, c *Case, fx Fixture) {
 			if err := fx.RevokeToken(); err != nil {
 				stepFailed(t, i, err)
 			}
+		case s.Watch != nil:
+			ctx, cancel := context.WithCancel(context.Background())
+			opts := &kleidouchos.WatchOptions{Interval: time.Duration(s.IntervalMs) * time.Millisecond}
+			next, stop := iter.Pull2(kleidouchos.Watch(ctx, between{store, &ops}, qualify(fx, *s.Watch), opts))
+			w = &watcher{cancel: cancel, next: next, stop: stop}
+		case s.Next != nil:
+			s.Expect = *s.Next // so its signins are checked below, as any step's
+			w.check(t, i, s)
+		case s.StopWatch:
+			w.end(t, i)
 		case s.Get != nil:
 			n := max(s.Concurrent, 1)
 			var wg sync.WaitGroup
@@ -154,10 +176,14 @@ func runGet(t *testing.T, i int, store kleidouchos.Store, s Step, fx Fixture) {
 		opts.Version = kleidouchos.Previous
 	}
 	sec, err := store.Get(ctx, qualify(fx, *s.Get), opts)
-	e := s.Expect
-	if !resultLeft(t, i, err, time.Since(start), e) {
-		return
+	if resultLeft(t, i, err, time.Since(start), s.Expect) {
+		checkValue(t, i, sec, s.Expect)
 	}
+}
+
+// checkValue checks a secret a call gave against e.
+func checkValue(t *testing.T, i int, sec *kleidouchos.Secret, e Expect) {
+	t.Helper()
 	switch {
 	case e.FieldsError != "":
 		_, err := sec.Fields()
@@ -176,6 +202,96 @@ func runGet(t *testing.T, i int, store kleidouchos.Store, s Step, fx Fixture) {
 			t.Errorf("step %d: fields %v (err %v), want %v", i, got, err, *e.Fields)
 		}
 	}
+}
+
+// watcher is a case's one watch, pulled an event at a time. A pull whose event
+// has not come in time stays pending, and the next pull takes its event.
+type watcher struct {
+	cancel  context.CancelFunc
+	next    func() (*kleidouchos.Secret, error, bool)
+	stop    func()
+	pending chan event
+}
+
+type event struct {
+	secret *kleidouchos.Secret
+	err    error
+	ok     bool // false once the watch has ended
+}
+
+// pull waits up to within for the watch's next event, and reports whether it came.
+func (w *watcher) pull(within time.Duration) (event, bool) {
+	if w.pending == nil {
+		w.pending = make(chan event, 1)
+		go func(ch chan<- event) {
+			s, err, ok := w.next()
+			ch <- event{s, err, ok}
+		}(w.pending)
+	}
+	select {
+	case e := <-w.pending:
+		w.pending = nil
+		return e, true
+	case <-time.After(within):
+		return event{}, false
+	}
+}
+
+// check runs a next step: the watch's next event, within the step's withinMs, meets s.Expect.
+func (w *watcher) check(t *testing.T, i int, s Step) {
+	e := s.Expect
+	within := time.Duration(cmp.Or(s.WithinMs, 5000)) * time.Millisecond
+	ev, came := w.pull(within)
+	switch {
+	case e.None:
+		if came {
+			t.Errorf("step %d: want no event, got %v, %v (ended %t)", i, ev.secret, ev.err, !ev.ok)
+		}
+	case !came:
+		t.Errorf("step %d: no event within %v", i, within)
+	case !ev.ok:
+		t.Errorf("step %d: the watch ended", i)
+	case e.Ended != "":
+		resultLeft(t, i, ev.err, 0, Expect{Error: e.Ended})
+		if after, came := w.pull(time.Second); !came || after.ok {
+			t.Errorf("step %d: the watch went on after %v", i, ev.err)
+		}
+	case resultLeft(t, i, ev.err, 0, e):
+		checkValue(t, i, ev.secret, e)
+	}
+}
+
+// end stops the watch and checks that it ends, without an error, within one second.
+func (w *watcher) end(t *testing.T, i int) {
+	w.cancel()
+	deadline := time.Now().Add(time.Second)
+	for {
+		ev, came := w.pull(time.Until(deadline))
+		switch {
+		case !came:
+			t.Errorf("step %d: the watch did not end within one second of being stopped", i)
+			return // its pull still runs, so stop may not be called
+		case ev.err != nil:
+			t.Errorf("step %d: the stopped watch gave %v", i, ev.err)
+		case !ev.ok:
+			w.stop()
+			return
+		}
+	}
+}
+
+// between keeps a watch's reads and an operator's changes apart, so a change
+// comes between calls, as in a real store: a memory fixture's map has no lock,
+// and a file fixture rewrites a file in place.
+type between struct {
+	kleidouchos.Store
+	ops *sync.Mutex
+}
+
+func (b between) Get(ctx context.Context, name string, opts *kleidouchos.GetOptions) (*kleidouchos.Secret, error) {
+	b.ops.Lock()
+	defer b.ops.Unlock()
+	return b.Store.Get(ctx, name, opts)
 }
 
 // runCall runs a set, delete or list step.

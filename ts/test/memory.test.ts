@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cached, open, register } from "../src/index.ts";
+import {
+  cached,
+  KleidouchosError,
+  open,
+  register,
+  Secret,
+  watch,
+} from "../src/index.ts";
 import "../src/memory.ts";
 import { bytesOf, conformance, merge } from "./runner.ts";
 
@@ -59,4 +66,87 @@ test("memory's previous: a change to the map records none, and a set that replac
   delete values.a;
   await store.set("a", "four");
   await assert.rejects(previous(), { kind: "not_found" });
+});
+
+const utf8 = (s: string) => new TextEncoder().encode(s);
+
+test("watch reads again after an unavailable read, and gives the value then", async () => {
+  let reads = 0;
+  const store = {
+    async get() {
+      if (++reads === 1)
+        throw new KleidouchosError("unavailable", "the store is down");
+      return new Secret(utf8("x"));
+    },
+  };
+  for await (const secret of watch(store, "a", { intervalMs: 10 })) {
+    assert.deepEqual(secret?.bytes(), utf8("x"));
+    break;
+  }
+  assert.equal(reads, 2);
+});
+
+test("watch reads again after a read that stopped at its limit", async () => {
+  let reads = 0;
+  register("hangs-once", () => ({
+    get: () =>
+      ++reads === 1
+        ? new Promise<Secret>(() => {})
+        : Promise.resolve(new Secret(utf8("x"))),
+  }));
+  const store = open({ provider: "hangs-once" });
+  // The 10-second limit, shortened: the read stops the way it does at the limit.
+  const short = {
+    get: (name: string, o = {}) => store.get(name, { ...o, timeoutMs: 50 }),
+  };
+  for await (const secret of watch(short, "a", { intervalMs: 10 })) {
+    assert.deepEqual(secret?.bytes(), utf8("x"));
+    break;
+  }
+  assert.equal(reads, 2);
+});
+
+test("watch's interval of zero or less is the default, 60 seconds, and a stop cuts its wait short", {
+  timeout: 5_000,
+}, async () => {
+  const real = globalThis.setTimeout;
+  for (const intervalMs of [0, -1]) {
+    const stop = new AbortController();
+    const events = watch(
+      open({ provider: "memory", values: { a: "x" } }),
+      "a",
+      { intervalMs, signal: stop.signal },
+    );
+    await events.next();
+    const delays: number[] = [];
+    globalThis.setTimeout = ((fn: () => void, ms: number) => {
+      delays.push(ms);
+      return real(fn, ms);
+    }) as typeof setTimeout;
+    let waiting: Promise<unknown>;
+    try {
+      waiting = events.next();
+      await new Promise((done) => real(done, 10));
+    } finally {
+      globalThis.setTimeout = real;
+    }
+    assert.ok(
+      delays.some((ms) => ms > 59_000 && ms <= 60_000),
+      `waits ${delays}`,
+    );
+    stop.abort();
+    assert.deepEqual(await waiting, { value: undefined, done: true });
+  }
+});
+
+test("stopping a watch while it reads ends it without an error", async () => {
+  register("hangs", () => ({ get: () => new Promise<Secret>(() => {}) }));
+  const stop = new AbortController();
+  const events = watch(open({ provider: "hangs" }), "a", {
+    signal: stop.signal,
+  });
+  const first = events.next();
+  await new Promise((done) => setTimeout(done, 10));
+  stop.abort();
+  assert.deepEqual(await first, { value: undefined, done: true });
 });

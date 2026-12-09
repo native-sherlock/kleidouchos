@@ -1,0 +1,410 @@
+{
+  "cases": [
+    {
+      "name": "watch gives the current value first, then each change",
+      "providers": [
+        "memory",
+        "file",
+        "vault",
+        "openbao",
+        "aws-secrets-manager"
+      ],
+      "covers": [
+        "watch"
+      ],
+      "seed": {
+        "myapp/db": "{\"v\":\"SENTINEL-value one\"}"
+      },
+      "steps": [
+        {
+          "watch": "myapp/db",
+          "intervalMs": 100
+        },
+        {
+          "next": {
+            "fields": {
+              "v": "SENTINEL-value one"
+            }
+          }
+        },
+        {
+          "operator_set": {
+            "myapp/db": "{\"v\":\"SENTINEL-value two\"}"
+          }
+        },
+        {
+          "next": {
+            "fields": {
+              "v": "SENTINEL-value two"
+            }
+          }
+        },
+        {
+          "operator_set": {
+            "myapp/db": "{\"v\":\"SENTINEL-value three\"}"
+          }
+        },
+        {
+          "next": {
+            "fields": {
+              "v": "SENTINEL-value three"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "watch gives a value again only once it changes",
+      "providers": [
+        "memory",
+        "file",
+        "vault",
+        "openbao",
+        "aws-secrets-manager"
+      ],
+      "covers": [
+        "watch",
+        "watch:unchanged"
+      ],
+      "seed": {
+        "myapp/db": "{\"v\":\"SENTINEL-value one\"}"
+      },
+      "steps": [
+        {
+          "watch": "myapp/db",
+          "intervalMs": 100
+        },
+        {
+          "next": {
+            "fields": {
+              "v": "SENTINEL-value one"
+            }
+          }
+        },
+        {
+          "next": {
+            "none": true
+          },
+          "withinMs": 500
+        },
+        {
+          "operator_set": {
+            "myapp/db": "{\"v\":\"SENTINEL-value one\"}"
+          }
+        },
+        {
+          "next": {
+            "none": true
+          },
+          "withinMs": 500
+        },
+        {
+          "operator_set": {
+            "myapp/db": "{\"v\":\"SENTINEL-value two\"}"
+          }
+        },
+        {
+          "next": {
+            "fields": {
+              "v": "SENTINEL-value two"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "watch gives a deletion as not_found, once, then the value that comes back",
+      "providers": [
+        "memory",
+        "file",
+        "vault",
+        "openbao",
+        "aws-secrets-manager"
+      ],
+      "covers": [
+        "watch",
+        "watch:not_found"
+      ],
+      "seed": {
+        "myapp/db": "{\"v\":\"SENTINEL-value one\"}"
+      },
+      "steps": [
+        {
+          "watch": "myapp/db",
+          "intervalMs": 100
+        },
+        {
+          "next": {
+            "fields": {
+              "v": "SENTINEL-value one"
+            }
+          }
+        },
+        {
+          "delete": "myapp/db",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "next": {
+            "error": "not_found"
+          }
+        },
+        {
+          "next": {
+            "none": true
+          },
+          "withinMs": 500
+        },
+        {
+          "set": "myapp/db",
+          "value": {
+            "fields": {
+              "v": "SENTINEL-value two"
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "next": {
+            "fields": {
+              "v": "SENTINEL-value two"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "watch of a name the store does not hold begins with not_found",
+      "providers": [
+        "memory",
+        "file",
+        "vault",
+        "openbao",
+        "aws-secrets-manager"
+      ],
+      "covers": [
+        "watch",
+        "watch:not_found"
+      ],
+      "steps": [
+        {
+          "watch": "myapp/none",
+          "intervalMs": 100
+        },
+        {
+          "next": {
+            "error": "not_found"
+          }
+        },
+        {
+          "set": "myapp/none",
+          "value": {
+            "fields": {
+              "v": "SENTINEL-value one"
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "next": {
+            "fields": {
+              "v": "SENTINEL-value one"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "watch of the empty name gives not_found",
+      "providers": [
+        "memory",
+        "file"
+      ],
+      "covers": [
+        "watch",
+        "error:not_found"
+      ],
+      "steps": [
+        {
+          "watch": "",
+          "intervalMs": 100
+        },
+        {
+          "next": {
+            "error": "not_found"
+          }
+        },
+        {
+          "next": {
+            "none": true
+          },
+          "withinMs": 300
+        }
+      ]
+    },
+    {
+      "name": "watch gives nothing while the store answers with errors, and goes on",
+      "providers": [
+        "vault",
+        "aws-secrets-manager"
+      ],
+      "covers": [
+        "watch",
+        "watch:unavailable",
+        "no-secret-in-errors"
+      ],
+      "store": "errors",
+      "steps": [
+        {
+          "watch": "myapp/db",
+          "intervalMs": 100
+        },
+        {
+          "next": {
+            "none": true
+          },
+          "withinMs": 600
+        }
+      ]
+    },
+    {
+      "name": "watch gives nothing while the store cannot be reached, and goes on",
+      "providers": [
+        "vault",
+        "aws-secrets-manager"
+      ],
+      "covers": [
+        "watch",
+        "watch:unavailable"
+      ],
+      "store": "down",
+      "steps": [
+        {
+          "watch": "myapp/db",
+          "intervalMs": 100
+        },
+        {
+          "next": {
+            "none": true
+          },
+          "withinMs": 600
+        }
+      ]
+    },
+    {
+      "name": "a refusal ends the watch",
+      "providers": [
+        "vault"
+      ],
+      "covers": [
+        "watch",
+        "watch:ends",
+        "error:denied",
+        "no-secret-in-errors"
+      ],
+      "store": "refuses",
+      "steps": [
+        {
+          "watch": "myapp/db",
+          "intervalMs": 100
+        },
+        {
+          "next": {
+            "ended": "denied",
+            "signins": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "stopping a watch ends it without an error",
+      "providers": [
+        "memory",
+        "file"
+      ],
+      "covers": [
+        "watch",
+        "watch:stop"
+      ],
+      "seed": {
+        "myapp/db": "{\"v\":\"SENTINEL-value one\"}"
+      },
+      "steps": [
+        {
+          "watch": "myapp/db",
+          "intervalMs": 100
+        },
+        {
+          "next": {
+            "fields": {
+              "v": "SENTINEL-value one"
+            }
+          }
+        },
+        {
+          "stop_watch": true
+        }
+      ]
+    },
+    {
+      "name": "watch reads past the cache",
+      "providers": [
+        "memory",
+        "file",
+        "vault",
+        "openbao",
+        "aws-secrets-manager"
+      ],
+      "covers": [
+        "watch",
+        "cached"
+      ],
+      "cached": {
+        "ttlMs": 60000
+      },
+      "seed": {
+        "myapp/db": "{\"v\":\"SENTINEL-value one\"}"
+      },
+      "steps": [
+        {
+          "get": "myapp/db",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value one"
+            }
+          }
+        },
+        {
+          "operator_set": {
+            "myapp/db": "{\"v\":\"SENTINEL-value two\"}"
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value one"
+            }
+          }
+        },
+        {
+          "watch": "myapp/db",
+          "intervalMs": 100
+        },
+        {
+          "next": {
+            "fields": {
+              "v": "SENTINEL-value two"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

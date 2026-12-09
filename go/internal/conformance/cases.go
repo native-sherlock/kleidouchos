@@ -76,6 +76,11 @@ type Step struct {
 	OperatorSet    map[string]Value `json:"operator_set"`
 	OperatorDelete *string          `json:"operator_delete"`
 	RevokeToken    bool             `json:"revoke_token"`
+	Watch          *string
+	IntervalMs     int
+	Next           *Expect
+	WithinMs       int
+	StopWatch      bool `json:"stop_watch"`
 	Expect         Expect
 }
 
@@ -91,6 +96,8 @@ type Expect struct {
 	Stopped     bool
 	ElapsedMs   *struct{ Min, Max int }
 	Signins     *int
+	Ended       string
+	None        bool
 }
 
 // Load reads every *.json file in dir, the cases that list provider.

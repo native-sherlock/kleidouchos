@@ -22,7 +22,7 @@ Your code asks for a secret by name. Plain configuration says which store to ask
 - **Stores:** HashiCorp Vault and OpenBao, AWS Secrets Manager, a folder of files, and an in-memory store for tests. Another store is one provider away.
 - **TypeScript, Go, Rust and Python**, built to one [specification](docs/specification.md) and tested against the same [conformance cases](conformance/).
 - **No dependency you do not use.** Each provider is its own import path, Go module, Rust feature or Python extra, so the Vault provider never pulls in the AWS SDK.
-- **Reads, writes, deletes and lists**, and reads the previous value during a rotation, with typed errors you can tell apart without reading messages, and no secret value or token in any error or log line. A provider of your own answers `unsupported` to a call it does not do.
+- **Reads, writes, deletes and lists**, reads the previous value during a rotation and watches for changes, with typed errors you can tell apart without reading messages, and no secret value or token in any error or log line. A provider of your own answers `unsupported` to a call it does not do.
 
 ## Install
 
@@ -128,6 +128,18 @@ A writer rotates a secret with `set`. A reader whose login fails with the new va
 ```ts
 const previous = await store.get("myapp/db", { version: "previous" });
 ```
+
+A reader can also follow the secret, to pick up a new value without waiting for a failed login:
+
+```ts
+import { watch } from "kleidouchos";
+
+for await (const secret of watch(store, "myapp/db", { intervalMs: 60_000 })) {
+  if (secret) reconnect(secret.fields()); // null while the secret is missing
+}
+```
+
+`watch` reads the secret once per interval, so on AWS, where each read is a billed call, one watch at the default 60 seconds is about 43,200 calls a month.
 
 ### Changing the store
 

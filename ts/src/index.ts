@@ -253,3 +253,68 @@ export function cached(
     },
   };
 }
+
+const defaultIntervalMs = 60_000;
+
+/**
+ * Follows a secret: reads it with `fresh` at once, then `intervalMs` (default 60 seconds; zero or
+ * less means the default) after each read ended, and gives the first outcome and each change: a
+ * `Secret`, or `null` when the store does not hold it. A read that is `unavailable` or stopped at
+ * its limit gives nothing; any other error is thrown and ends it. Aborting `signal`, or leaving the
+ * loop, stops it without an error.
+ */
+export async function* watch(
+  store: Pick<Store, "get">,
+  name: string,
+  {
+    intervalMs = 0,
+    signal,
+  }: { intervalMs?: number; signal?: AbortSignal } = {},
+): AsyncGenerator<Secret | null, void, undefined> {
+  const interval = intervalMs > 0 ? intervalMs : defaultIntervalMs;
+  // The bytes last given, null for not_found, undefined before the first.
+  let last: Uint8Array | null | undefined;
+  for (;;) {
+    let secret: Secret | null | undefined;
+    try {
+      secret = await store.get(name, { fresh: true, signal });
+    } catch (err) {
+      if (signal?.aborted) return;
+      if (err instanceof KleidouchosError && err.kind === "not_found")
+        secret = null;
+      else if (
+        !(err instanceof KleidouchosError && err.kind === "unavailable") &&
+        (err as Error)?.name !== "TimeoutError"
+      )
+        throw err;
+    }
+    const ended = performance.now();
+    if (secret !== undefined) {
+      const bytes = secret === null ? null : secret.bytes();
+      const same =
+        bytes === null || last == null
+          ? bytes === last
+          : Buffer.compare(bytes, last) === 0;
+      if (!same) {
+        last = bytes;
+        yield secret;
+      }
+    }
+    // Measured from the read's end, however long the caller took to ask for the next event.
+    if (!(await pause(ended + interval - performance.now(), signal))) return;
+  }
+}
+
+/** Waits `ms`, cut short when `signal` aborts; false if it has. */
+function pause(ms: number, signal?: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve(false);
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve(!signal?.aborted);
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}

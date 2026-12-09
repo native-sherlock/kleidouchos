@@ -7,6 +7,7 @@ Every language is released at the same version, and one version means the same b
 ### Added
 
 - **Every language:** `get` reads the previous value with the option `version: "previous"` (in Go, `GetOptions.Version`; in Rust, `GetOptions::version`), so a reader can try the old value while a rotation hands over, as the specification's [Reading](docs/specification.md#reading) says. `vault` and `aws-secrets-manager` (its `AWSPREVIOUS`) read it from the store, and `memory` keeps the value each `set` replaced; `file` answers `unsupported`. A secret with no earlier value is `not_found`. `cached` passes it through.
+- **Every language:** `watch(store, name, options)`, beside `cached`, follows a secret by reading it every interval (60 seconds by default, always fresh), as the specification's [Watching](docs/specification.md#watching) says. It gives the current value first, then each change; a missing secret once as `not_found`. A store that is `unavailable` is read again at the next interval, and any other error ends the watch. It works on every store, a provider's own included. On AWS, each read is a billed call: one watch at the default interval is about 43,200 calls a month.
 
 ### Changed
 

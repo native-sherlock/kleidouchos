@@ -26,6 +26,9 @@ A step is one of:
 - `{ "set": name, "value": value, "signal"?, "limitMs"?, "expect": ... }`: calls `set`. `value` is a string, `{ "base64": "..." }` for bytes, or `{ "fields": { ... } }` for fields, given to the language's way of setting fields (`SetFields`, `set_fields`, or a map). `signal` and `limitMs` are as for `get`.
 - `{ "delete": name, "signal"?, "limitMs"?, "expect": ... }`: calls `delete`.
 - `{ "list": prefix, "signal"?, "limitMs"?, "expect": ... }`: calls `list`.
+- `{ "watch": name, "intervalMs": n }`: starts the case's one watch of `name` (`watch(store, name, …)`, through `cached` when the case has `cached`), with that interval in the language's form. Its events are read by `next` steps; the harness stops it when the case ends.
+- `{ "next": expect, "withinMs"?: n }`: waits up to `withinMs` (default 5000) for the watch's next event. `expect` is a value (`bytes`, `base64` or `fields`), `{ "error": "not_found" }` for a missing secret (in the language's form: an error item of kind `not_found` that does not end the watch, `null` or `None`), `{ "ended": kind }` for the error that ends the watch, or `{ "none": true }` for no event within `withinMs`, the watch still running. A `none` step leaves the watch's pending event in place, so an event that comes later is the next `next` step's.
+- `{ "stop_watch": true }`: stops the watch the language's way (cancelling its context or signal; in Rust dropping it; in Python closing it) and checks that it ends without an error within one second.
 - `{ "fileMode": path, "expect": { "mode": "0600" } }`: `file` only. The permission bits of `path`, relative to `dir`, are `mode`, in octal.
 - `{ "operator_set": { name: value } }`: changes the store between calls, as an operator would, not through kleidouchos.
 - `{ "operator_delete": name }`: deletes the secret in the store, as an operator would (on AWS, with its default recovery window, so the secret is scheduled for deletion).

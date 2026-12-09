@@ -7,7 +7,7 @@ import asyncio
 import builtins
 import json
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from typing import Any, Literal, Protocol
 
 __all__ = [
@@ -22,6 +22,7 @@ __all__ = [
     "cached",
     "open",
     "register",
+    "watch",
 ]
 
 type ErrorKind = Literal[
@@ -300,3 +301,40 @@ class _Cached:
             prefix, timeout=timeout
         )
         return names
+
+
+async def watch(
+    store: Store, name: str, interval: float = 60.0
+) -> AsyncGenerator[Secret | None, None]:
+    """Reads ``name`` at once, then ``interval`` seconds after each read ends, always ``fresh``.
+
+    Gives the current value first, then each value whose bytes differ from the last one given, and
+    ``None``, once, while the store holds no secret of that name. A read that is ``unavailable`` or
+    reaches its time limit gives nothing; any other error is raised, and ends the watch. An
+    ``interval`` of zero or less means 60. Leaving the loop (``aclose()``), or cancelling its task,
+    stops it.
+    """
+    if interval <= 0:
+        interval = 60.0
+    loop = asyncio.get_running_loop()
+    due = loop.time()
+    # The last outcome given: a value's bytes, or None for not_found; before the first, equal to none.
+    last: object = object()
+    while True:
+        await asyncio.sleep(due - loop.time())
+        try:
+            secret: Secret | None = await store.get(name, fresh=True)
+        except KleidouchosError as err:
+            if err.kind == "unavailable":
+                continue
+            if err.kind != "not_found":
+                raise
+            secret = None
+        except TimeoutError:
+            continue
+        finally:
+            due = loop.time() + interval
+        outcome = None if secret is None else secret.bytes()
+        if outcome != last:
+            last = outcome
+            yield secret
