@@ -41,7 +41,7 @@ cargo add kleidouchos --features vault   # features: vault, aws-secrets-manager
 uv add 'kleidouchos[vault]'              # or: pip install; extras: vault, aws
 ```
 
-TypeScript is ESM only, on Node 22 and newer and on Bun 1.4 and newer. Go is 1.26 and newer. Rust is 1.100 and newer, on tokio; its two features need a C compiler to build (rustls with aws-lc-rs). Python is 3.15 and newer, on asyncio.
+TypeScript is ESM only, on Node 22 and newer and on Bun 1.4 and newer. Go is 1.26 and newer. Rust is 1.100 and newer, on tokio; its two features need a C compiler to build (rustls with aws-lc-rs). Python is 3.12 and newer, on asyncio.
 
 ## Quick start
 
@@ -144,7 +144,7 @@ Every error is one of `not_found`, `denied`, `unavailable`, `invalid_value`, `un
 
 ## Development
 
-Needs Bun 1.4 or newer, Node 22 or newer, Go 1.26 or newer, Rust 1.100 or newer, uv (which fetches Python 3.15), and Docker, with `curl` and `openssl`. The tests run each provider against its real store: Vault and OpenBao, and AWS Emulator.
+Needs Bun 1.4 or newer, Node 22 or newer, Go 1.26 or newer, Rust 1.100 or newer, uv (which fetches Python 3.15 and 3.12), and Docker, with `curl` and `openssl`. The tests run each provider against its real store: Vault and OpenBao, and AWS Emulator.
 
 ```sh
 scripts/test-all     # lint, then every language: TypeScript on Bun and on Node, Go, Rust and Python

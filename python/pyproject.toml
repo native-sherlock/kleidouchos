@@ -9,11 +9,14 @@ keywords = ["secrets", "vault", "openbao", "aws-secrets-manager", "secret-store"
 classifiers = [
     "Framework :: AsyncIO",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
     "Topic :: Security",
     "Typing :: Typed",
 ]
-requires-python = ">=3.15"
+requires-python = ">=3.12"
 dependencies = []
 
 [project.urls]

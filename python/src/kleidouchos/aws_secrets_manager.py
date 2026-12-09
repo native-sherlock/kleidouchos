@@ -72,7 +72,7 @@ class _SecretsManager:
         self._making = threading.Lock()
         self._pool = ThreadPoolExecutor(thread_name_prefix=_THREADS)
 
-    def _connect(self) -> SecretsManagerClient:
+    def _connect(self) -> "SecretsManagerClient":
         # Made by the first read, in the pool: botocore looks up credentials when it makes a
         # client, which can be a network call, and open must not block its caller's loop.
         with self._making:

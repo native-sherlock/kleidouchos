@@ -1,5 +1,6 @@
 #!/bin/sh
-# Python: lint, format, strict types and tests, on the Python python/.python-version names.
+# Python: lint and format, then strict types and tests on the Python python/.python-version names,
+# and again on 3.12, the oldest requires-python allows.
 # The vault and openbao cases start their own containers (see python/tests/test_conformance.py);
 # AWS Emulator is started by aws-emulator and reached through the SDK's own settings.
 set -eu
@@ -11,3 +12,6 @@ uv run --locked ruff check
 uv run --locked ruff format --check
 uv run --locked --all-extras mypy src tests
 uv run --locked --all-extras pytest
+# In an environment of its own, so .venv stays on the default Python; mypy checks for the Python it runs on.
+uv run --isolated --python 3.12 --locked --all-extras mypy src tests
+uv run --isolated --python 3.12 --locked --all-extras pytest

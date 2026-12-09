@@ -4,6 +4,10 @@ Every language is released at the same version, and one version means the same b
 
 ## 0.2.2
 
+### Changed
+
+- **Python:** needs Python 3.12 or newer, down from 3.15, so it installs on the Python of Ubuntu 24.04 and RHEL 10. Every test runs on 3.12 as well as the newest.
+
 ### Fixed
 
 - **`file`, TypeScript, Rust and Python, on Linux:** a symlink put in `dir` while a read was under way, between the check that refuses a symlink leading outside `dir` and the read, could lead the read outside `dir`. The file a read opens is now checked where it really is, and one outside `dir` is `not_found`. On other systems the check and the read are still two steps. Go was not affected.

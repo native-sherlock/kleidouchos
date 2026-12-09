@@ -70,7 +70,7 @@ def _object_of_strings(value: builtins.bytes) -> dict[str, str] | None:
     try:
         # Strict UTF-8 first: json.loads on bytes would also guess UTF-16 and UTF-32.
         parsed = json.loads(value.decode())
-    except ValueError, RecursionError:
+    except (ValueError, RecursionError):
         # Returned, not raised: the decoder's error holds the value, and would be chained.
         return None
     if isinstance(parsed, dict) and all(isinstance(v, str) for v in parsed.values()):

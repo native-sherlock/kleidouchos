@@ -20,7 +20,7 @@ class _Hangs:
 kleidouchos.register("hangs", lambda config: _Hangs())
 
 
-class _Clock(asyncio.EventLoop):
+class _Clock(asyncio.SelectorEventLoop):
     """A loop whose clock the test moves forward, so 10 seconds pass at once."""
 
     skipped = 0.0

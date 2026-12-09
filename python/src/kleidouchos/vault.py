@@ -147,7 +147,7 @@ class _Vault:
 def _json(body: bytes) -> object:
     try:
         return json.loads(body)
-    except ValueError, RecursionError:
+    except (ValueError, RecursionError):
         # Returned, not raised: the decoder's error holds the body, which may hold a secret.
         return None
 

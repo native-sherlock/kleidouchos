@@ -22,8 +22,8 @@ class _File:
         return Secret(await asyncio.to_thread(self._read, file))
 
     def _read(self, file: str) -> bytes:
-        root = os.path.realpath(self._dir)
-        if not os.path.isdir(root):
+        root = _realpath(self._dir)
+        if root is None or not os.path.isdir(root):
             raise KleidouchosError("unavailable", "dir is not a directory")
         not_found = KleidouchosError("not_found", "no secret has that name")
         # By name first, so a name with .. that stays inside dir is read, even through a missing directory.
@@ -32,8 +32,8 @@ class _File:
         if "\0" in path or not _inside(path, root):
             raise not_found
         # Then by real path: a symlink that leads outside dir is refused, one that stays inside it is read.
-        real = os.path.realpath(path)
-        if not _inside(real, root):
+        real = _realpath(path)
+        if real is None or not _inside(real, root):
             raise not_found
         try:
             with open(path, "rb") as f:
@@ -44,12 +44,20 @@ class _File:
                 ):
                     raise not_found
                 return f.read()
-        except FileNotFoundError, NotADirectoryError, IsADirectoryError:
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
             raise not_found from None
         except PermissionError as err:
             raise KleidouchosError("denied", "the file may not be read") from err
         except OSError as err:
             raise KleidouchosError("unavailable", "the file could not be read") from err
+
+
+def _realpath(path: str) -> str | None:
+    """``os.path.realpath``, or None where it fails: Python 3.12's raises if a link along the path changes meanwhile."""
+    try:
+        return os.path.realpath(path)
+    except OSError:
+        return None
 
 
 def _inside(path: str, root: str) -> bool:

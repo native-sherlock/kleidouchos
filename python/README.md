@@ -25,6 +25,6 @@ store = kleidouchos.open(
 db = (await store.get("myapp/db")).fields()
 ```
 
-Each provider is its own module: `kleidouchos.vault` (the `vault` extra), `kleidouchos.aws_secrets_manager` (the `aws` extra), `kleidouchos.file` and `kleidouchos.memory`. Async, on asyncio: a synchronous caller runs a read with `asyncio.run`. Python 3.15 and newer, typed.
+Each provider is its own module: `kleidouchos.vault` (the `vault` extra), `kleidouchos.aws_secrets_manager` (the `aws` extra), `kleidouchos.file` and `kleidouchos.memory`. Async, on asyncio: a synchronous caller runs a read with `asyncio.run`. Python 3.12 and newer, typed.
 
 The specification, the other languages and the licence (MIT) are at <https://github.com/native-sherlock/kleidouchos>.
