@@ -666,8 +666,16 @@ class AwsFixture:
         self.client.delete_secret(SecretId=self.qualify(name))
 
     def close(self) -> None:
-        for name in self.seeded:
-            self.client.delete_secret(SecretId=name, ForceDeleteWithoutRecovery=True)
+        """Removes every secret of the case, those its set steps made and those awaiting deletion too."""
+        pages = self.client.get_paginator("list_secrets").paginate(
+            Filters=[{"Key": "name", "Values": [self.prefix]}],
+            IncludePlannedDeletion=True,
+        )
+        for page in pages:
+            for secret in page["SecretList"]:
+                self.client.delete_secret(
+                    SecretId=secret["Name"], ForceDeleteWithoutRecovery=True
+                )
         if self.hangs:
             self.hangs.close()
         if self.errors:

@@ -61,6 +61,8 @@ export type Case = {
 /** A store prepared for one case: the configuration to open, and the levers a step may pull. */
 export type Fixture = {
   config: Config;
+  /** A prefix of the case's own on every name and `list` prefix the steps call with, taken off the names `list` returns. The fixture puts it on the names it writes itself. */
+  namespace?: string;
   operatorSet(values: Record<string, Value>): Promise<void>;
   revokeToken?(): Promise<void>;
   operatorDelete?(name: string): Promise<void>;
@@ -147,6 +149,9 @@ async function run(c: Case, fx: Fixture, logs: string[]) {
     return;
   }
   assert.equal(c.expectOpen, undefined, "open should have failed");
+  const ns = fx.namespace ?? "";
+  // An empty name stays empty, so the empty-name rule is what a step tests.
+  const named = (name: string) => (name === "" ? name : ns + name);
   for (const step of c.steps ?? []) {
     const expect = step.expect ?? {};
     const call = <T>(
@@ -163,7 +168,7 @@ async function run(c: Case, fx: Fixture, logs: string[]) {
       const { set: name, value = "" } = step;
       await call((o) =>
         s.set(
-          name,
+          named(name),
           typeof value === "string"
             ? value
             : "fields" in value
@@ -173,16 +178,20 @@ async function run(c: Case, fx: Fixture, logs: string[]) {
         ),
       );
     } else if (step.delete !== undefined) {
-      const name = step.delete;
+      const name = named(step.delete);
       await call((o) => s.delete(name, o));
     } else if (step.list !== undefined) {
-      const prefix = step.list;
+      const prefix = ns + step.list;
       await call(
         (o) => s.list(prefix, o),
-        (names) => assert.deepEqual(names, expect.names),
+        (names) =>
+          assert.deepEqual(
+            names.map((n) => n.slice(ns.length)),
+            expect.names,
+          ),
       );
     } else if (step.get !== undefined) {
-      const name = step.get;
+      const name = named(step.get);
       const once = () =>
         call(
           (o) => s.get(name, { ...o, fresh: step.fresh }),

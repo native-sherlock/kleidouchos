@@ -117,6 +117,15 @@ impl Fixture {
         }
     }
 
+    /// The prefix that keeps the case's names apart in the store; empty where none does.
+    fn namespace(&self) -> &str {
+        match self {
+            #[cfg(feature = "aws-secrets-manager")]
+            Fixture::Aws(a) => &a.prefix,
+            _ => "",
+        }
+    }
+
     /// Sign-ins the store saw since the case began; None where nothing signs in.
     fn signins(&self) -> Option<u64> {
         match self {
@@ -408,10 +417,18 @@ async fn run_case(case: &Value, fx: &Fixture) -> Outcome {
             let name = fx.qualify(name);
             settle(step, store.delete(&name, options)).await.map(drop)
         } else if let Some(prefix) = step["list"].as_str() {
-            let want = &step["expect"]["names"];
-            match settle(step, store.list(prefix, options)).await {
-                Ok(Some(names)) if json!(names) != *want => {
-                    Err(format!("listed {names:?}, want {want}"))
+            let (want, space) = (&step["expect"]["names"], fx.namespace());
+            let prefix = format!("{space}{prefix}");
+            match settle(step, store.list(&prefix, options)).await {
+                Ok(Some(names)) => {
+                    let names: Vec<_> = names
+                        .iter()
+                        .map(|n| n.strip_prefix(space).unwrap_or(n))
+                        .collect();
+                    match json!(names) == *want {
+                        true => Ok(()),
+                        false => Err(format!("listed {names:?}, want {want}")),
+                    }
                 }
                 listed => listed.map(drop),
             }
@@ -1161,10 +1178,43 @@ mod aws {
         }
     }
 
+    // Real AWS answers a delete of a secret already awaiting deletion with
+    // InvalidRequestException, as it does a call it refuses for a reason of its
+    // own; the emulator gives neither, so a stand-in does, and DescribeSecret
+    // tells the two apart.
+    #[tokio::test]
+    async fn an_invalid_request_is_deleted_or_unavailable_as_describe_secret_says() {
+        if !emulator() {
+            return;
+        }
+        let aws = |described: &'static str| async move {
+            let port = serve(move |req| {
+                std::future::ready(match req.target.as_deref() {
+                    Some("secretsmanager.DescribeSecret") => (200, described.to_owned()),
+                    _ => (400, r#"{"__type":"InvalidRequestException"}"#.to_owned()),
+                })
+            })
+            .await;
+            let config = kleidouchos::Config::new(json!({ "provider": "aws-secrets-manager" }));
+            kleidouchos::open(config.with("httpClient", to(port))).unwrap()
+        };
+        let options = kleidouchos::CallOptions::default();
+
+        let deleted = aws(r#"{"Name":"myapp/db","DeletedDate":1767225600}"#).await;
+        deleted.delete("myapp/db", options).await.unwrap();
+
+        let refusing = aws(r#"{"Name":"myapp/db"}"#).await;
+        let set = refusing.set("myapp/db", b"v", options).await.unwrap_err();
+        let delete = refusing.delete("myapp/db", options).await.unwrap_err();
+        for e in [set, delete] {
+            assert_eq!(e.kind(), Some(kleidouchos::Kind::Unavailable), "{e}");
+        }
+    }
+
     /// One case's view of the emulator: its own name prefix, the HTTP client the
     /// provider is given, and the names it seeded.
     pub struct Fixture {
-        prefix: String,
+        pub prefix: String,
         admin: Client,
         /// Trusts the emulator's certificate authority; for a fault, sends every
         /// request to a stand-in of the case's own instead.
@@ -1291,11 +1341,17 @@ mod stand_in {
         listener.local_addr().unwrap().port()
     }
 
-    #[cfg_attr(not(feature = "vault"), allow(dead_code))] // only the vault stand-ins read it
+    // The vault stand-ins read all but `target`, the aws ones only `target`.
+    #[cfg_attr(
+        not(all(feature = "vault", feature = "aws-secrets-manager")),
+        allow(dead_code)
+    )]
     pub struct Request {
         pub method: String,
         pub path: String,
         pub token: Option<String>,
+        /// AWS's operation, such as `secretsmanager.DescribeSecret`.
+        pub target: Option<String>,
         pub body: Vec<u8>,
     }
 
@@ -1356,6 +1412,7 @@ mod stand_in {
             method: first.next()?.to_owned(),
             path: first.next()?.to_owned(),
             token: header("x-vault-token"),
+            target: header("x-amz-target"),
             body,
         })
     }

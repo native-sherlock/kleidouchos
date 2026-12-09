@@ -7,8 +7,11 @@ import socket
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 
+import boto3
 import pytest
+from botocore.stub import Stubber
 from types_boto3_secretsmanager import SecretsManagerClient
 
 import kleidouchos
@@ -102,3 +105,66 @@ def test_neither_an_error_nor_a_debug_log_line_holds_a_credential(
         assert "SENTINEL" not in f"{err!r} {vars(err)}"
         err = err.__cause__ or err.__context__
     assert "SENTINEL" not in caplog.text
+
+
+def scripted(monkeypatch: pytest.MonkeyPatch) -> Stubber:
+    """Makes the provider's client one that gives the answers the test adds, and sends nothing."""
+    client = boto3.session.Session().client("secretsmanager", region_name="us-east-1")
+    monkeypatch.setattr(boto3.session.Session, "client", lambda *a, **k: client)
+    return Stubber(client)
+
+
+@aws
+def test_a_set_that_loses_the_race_to_create_the_secret_puts_its_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A concurrent set creates the secret between this one's PutSecretValue and its CreateSecret.
+    put = {"SecretId": "myapp/db", "SecretString": "SENTINEL-value"}
+    with scripted(monkeypatch) as stub:
+        stub.add_client_error("put_secret_value", "ResourceNotFoundException")
+        stub.add_client_error("create_secret", "ResourceExistsException")
+        stub.add_response("put_secret_value", {}, put)
+        store = kleidouchos.open({"provider": "aws-secrets-manager"})
+        asyncio.run(store.set("myapp/db", "SENTINEL-value"))
+        stub.assert_no_pending_responses()
+
+
+@aws
+@pytest.mark.parametrize(
+    ("call", "deleted", "kind"),
+    [
+        # AWS refuses to delete a secret already awaiting deletion; AWS Emulator does not.
+        ("delete", True, None),
+        # Otherwise the secret exists and the store refused for a reason of its own.
+        ("delete", False, "unavailable"),
+        ("set", False, "unavailable"),
+    ],
+)
+def test_a_write_refused_as_invalid_succeeds_only_on_a_secret_awaiting_deletion(
+    call: str, deleted: bool, kind: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with scripted(monkeypatch) as stub:
+        first = "put_secret_value" if call == "set" else "delete_secret"
+        stub.add_client_error(first, "InvalidRequestException")
+        described = {"DeletedDate": datetime.now(UTC)} if deleted else {}
+        stub.add_response("describe_secret", described, {"SecretId": "myapp/db"})
+        store = kleidouchos.open({"provider": "aws-secrets-manager"})
+        write = (
+            store.set("myapp/db", "v") if call == "set" else store.delete("myapp/db")
+        )
+        got = None
+        try:
+            asyncio.run(write)
+        except KleidouchosError as err:
+            got = err.kind
+        stub.assert_no_pending_responses()
+    assert got == kind
+
+
+@aws
+def test_list_with_a_prefix_longer_than_any_aws_name_is_empty_before_any_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with scripted(monkeypatch):  # given no answers, so any request fails the test
+        store = kleidouchos.open({"provider": "aws-secrets-manager"})
+        assert asyncio.run(store.list("a" * 513)) == []

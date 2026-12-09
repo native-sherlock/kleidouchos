@@ -6,7 +6,7 @@ Every language is released at the same version, and one version means the same b
 
 ### Added
 
-- **Every language:** `set`, `delete` and `list`, as the specification's [Writing, deleting and listing](docs/specification.md#writing-deleting-and-listing) says. `set` stores bytes, or fields as their JSON object. `delete` of a name the store does not hold is not an error. `list` gives every name that begins with a prefix, sorted. `file`, `memory` and `vault` do all three; for now, `aws-secrets-manager` answers `unsupported`. On `vault`, `set` writes a new version and `delete` removes every version for good.
+- **Every language:** `set`, `delete` and `list`, as the specification's [Writing, deleting and listing](docs/specification.md#writing-deleting-and-listing) says. `set` stores bytes, or fields as their JSON object. `delete` of a name the store does not hold is not an error. `list` gives every name that begins with a prefix, sorted. Every provider does all three. On `vault`, `set` writes a new version and `delete` removes every version for good. On `aws-secrets-manager`, `delete` keeps AWS's recovery window, and a later `set` restores the secret with its new value.
 - **Every language:** the error kind `unsupported`, for a call a provider does not do. A provider written for reading only keeps working, and answers `unsupported` to the new calls.
 - **Every language:** `cached` passes `set` and `delete` through and drops the name, so a process reads back what it wrote. `list` passes through.
 

@@ -12,7 +12,6 @@ import {
   CreateSecretCommand,
   DeleteSecretCommand,
   PutSecretValueCommand,
-  RestoreSecretCommand,
   SecretsManagerClient,
 } from "@aws-sdk/client-secrets-manager";
 import { open } from "../src/index.ts";
@@ -34,26 +33,30 @@ async function freePort(): Promise<number> {
   return port;
 }
 
+let cases = 0;
+
 conformance("aws-secrets-manager", async (c) => {
-  const seeded = new Set<string>();
+  // Names of the case's own, as the emulator cannot recreate a deleted name; the pid keeps Bun's and Node's runs apart.
+  const namespace = `case${++cases}-${process.pid}/`;
   const put = async (values: NonNullable<typeof c.seed>) => {
-    for (const [name, v] of Object.entries(values)) {
-      const bytes = bytesOf(v);
-      const value =
-        typeof v === "string" ? { SecretString: v } : { SecretBinary: bytes };
-      try {
-        await seeding.send(new CreateSecretCommand({ Name: name, ...value }));
-      } catch {
-        // The name exists, or an earlier case deleted it with a recovery window (the emulator cannot recreate a force-deleted name): bring it back and overwrite it.
+    await Promise.all(
+      Object.entries(values).map(async ([name, v]) => {
+        const value =
+          typeof v === "string"
+            ? { SecretString: v }
+            : { SecretBinary: bytesOf(v) };
         await seeding
-          .send(new RestoreSecretCommand({ SecretId: name }))
-          .catch(() => {});
-        await seeding.send(
-          new PutSecretValueCommand({ SecretId: name, ...value }),
-        );
-      }
-      seeded.add(name);
-    }
+          .send(new CreateSecretCommand({ Name: namespace + name, ...value }))
+          .catch(() =>
+            seeding.send(
+              new PutSecretValueCommand({
+                SecretId: namespace + name,
+                ...value,
+              }),
+            ),
+          );
+      }),
+    );
   };
   await put(c.seed ?? {});
 
@@ -76,20 +79,17 @@ conformance("aws-secrets-manager", async (c) => {
 
   const fx: Fixture = {
     config: merge({ provider: "aws-secrets-manager" }, c.config),
+    namespace,
     operatorSet: put,
     async operatorDelete(name) {
-      await seeding.send(new DeleteSecretCommand({ SecretId: name }));
+      await seeding.send(
+        new DeleteSecretCommand({ SecretId: namespace + name }),
+      );
     },
     async close() {
       process.env.AWS_ENDPOINT_URL = endpoint;
       stand?.closeAllConnections();
       stand?.close();
-      for (const name of seeded)
-        await seeding.send(
-          new DeleteSecretCommand({
-            SecretId: name,
-          }),
-        );
     },
   };
   return fx;
@@ -122,6 +122,49 @@ test("aws-secrets-manager: SecretString wins over SecretBinary", async () => {
     stand.close();
   }
 });
+
+/** A store that refuses every write with InvalidRequestException, and describes the secret as `described`. */
+async function refusingWrites(
+  described: object,
+  body: () => Promise<void>,
+): Promise<void> {
+  const stand = createServer((req, res) => {
+    const describe =
+      req.headers["x-amz-target"] === "secretsmanager.DescribeSecret";
+    res.writeHead(describe ? 200 : 400, {
+      "content-type": "application/x-amz-json-1.1",
+    });
+    res.end(
+      describe
+        ? JSON.stringify({ Name: "myapp/db", ...described })
+        : '{"__type":"InvalidRequestException","message":"SENTINEL-value"}',
+    );
+  });
+  await new Promise<void>((r) => stand.listen(0, "127.0.0.1", r));
+  process.env.AWS_ENDPOINT_URL = `http://127.0.0.1:${(stand.address() as { port: number }).port}`;
+  try {
+    await body();
+  } finally {
+    process.env.AWS_ENDPOINT_URL = endpoint;
+    stand.closeAllConnections();
+    stand.close();
+  }
+}
+
+// AWS documents InvalidRequestException for a DeleteSecret on a secret awaiting deletion; the emulator answers it with success.
+test("aws-secrets-manager: delete of a secret AWS refuses as awaiting deletion is not an error", () =>
+  refusingWrites({ DeletedDate: 1_700_000_000 }, () =>
+    open({ provider: "aws-secrets-manager" }).delete("myapp/db"),
+  ));
+
+test("aws-secrets-manager: set and delete refused for another reason than deletion are unavailable", () =>
+  refusingWrites({}, async () => {
+    const s = open({ provider: "aws-secrets-manager" });
+    await assert.rejects(s.set("myapp/db", "SENTINEL-value"), {
+      kind: "unavailable",
+    });
+    await assert.rejects(s.delete("myapp/db"), { kind: "unavailable" });
+  }));
 
 test("aws-secrets-manager: no credentials to call with is unavailable", async () => {
   const saved = process.env.AWS_SHARED_CREDENTIALS_FILE as string;

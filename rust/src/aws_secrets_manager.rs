@@ -1,5 +1,8 @@
 //! The `aws-secrets-manager` provider: AWS Secrets Manager, read with
 //! `GetSecretValue`, whose `SecretString`, or else `SecretBinary`, is the secret.
+//! It writes with `PutSecretValue` (`CreateSecret` for a missing secret,
+//! `RestoreSecret` first for one awaiting deletion), deletes with `DeleteSecret`
+//! and AWS's default recovery window, and lists with `ListSecrets`.
 //!
 //! Settings: `region`, by default the SDK's own (`AWS_REGION`). In code,
 //! `httpClient`, an [`HttpClient`], for a private certificate authority or a proxy.
@@ -9,16 +12,20 @@
 //! `httpClient` built to trust it.
 //!
 //! The SDK loads its settings asynchronously, so the provider loads them on its
-//! first read rather than in [`open`](crate::open).
+//! first call rather than in [`open`](crate::open).
 
 use aws_config::{BehaviorVersion, Region};
 use aws_sdk_secretsmanager::Client;
 use aws_sdk_secretsmanager::config::http::HttpResponse;
 use aws_sdk_secretsmanager::error::{ProvideErrorMetadata, SdkError};
-use aws_sdk_secretsmanager::operation::get_secret_value::GetSecretValueError;
+use aws_sdk_secretsmanager::primitives::Blob;
+use aws_sdk_secretsmanager::types::{Filter, FilterNameStringType};
 use tokio::sync::OnceCell;
 
-use crate::{BoxFuture, Config, Error, GetOptions, Kind, Secret, Store};
+use crate::{BoxFuture, CallOptions, Config, Error, GetOptions, Kind, Secret, Store};
+
+/// The most bytes AWS keeps in one secret's value.
+const MAX_VALUE: usize = 65_536;
 
 /// The type of the setting `httpClient`, given in code: the SDK's own, as
 /// `aws_smithy_http_client::Builder` builds it.
@@ -38,16 +45,17 @@ pub(crate) fn from_config(config: &Config) -> Result<Box<dyn Store>, Error> {
 struct SecretsManager {
     region: Option<String>,
     http_client: Option<HttpClient>,
-    /// Made on the first read. A read dropped while it is being made leaves it
-    /// unmade, for the next read to make.
+    /// Made on the first call. A call dropped while it is being made leaves it
+    /// unmade, for the next call to make.
     client: OnceCell<Client>,
 }
 
 impl Store for SecretsManager {
     fn get<'a>(&'a self, name: &'a str, _: GetOptions) -> BoxFuture<'a, Result<Secret, Error>> {
         Box::pin(async move {
-            let client = self.client.get_or_init(|| self.load()).await;
-            let answer = client
+            let answer = self
+                .client()
+                .await
                 .get_secret_value()
                 .secret_id(name)
                 .send()
@@ -59,24 +67,141 @@ impl Store for SecretsManager {
             })
         })
     }
+
+    fn set<'a>(
+        &'a self,
+        name: &'a str,
+        value: &'a [u8],
+        _: CallOptions,
+    ) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move {
+            if value.len() > MAX_VALUE {
+                return Err(Error::new(
+                    Kind::InvalidValue,
+                    format!("a value over {MAX_VALUE} bytes, the most AWS keeps"),
+                ));
+            }
+            let (text, binary) = match std::str::from_utf8(value) {
+                Ok(text) => (Some(text.to_owned()), None),
+                Err(_) => (None, Some(Blob::new(value))),
+            };
+            let client = self.client().await;
+            let put = || {
+                let put = client.put_secret_value().secret_id(name);
+                put.set_secret_string(text.clone())
+                    .set_secret_binary(binary.clone())
+                    .send()
+            };
+            // Decided by the error's code, never its message.
+            let refused = match put().await {
+                Ok(_) => return Ok(()),
+                Err(e) => e,
+            };
+            match refused.code() {
+                Some("ResourceNotFoundException") => {
+                    let create = client.create_secret().name(name);
+                    let created = create
+                        .set_secret_string(text.clone())
+                        .set_secret_binary(binary.clone())
+                        .send()
+                        .await;
+                    match created {
+                        // A concurrent set created it first.
+                        Err(e) if e.code() == Some("ResourceExistsException") => {}
+                        created => return created.map(drop).map_err(|e| error(name, e)),
+                    }
+                }
+                Some("InvalidRequestException") => {
+                    awaiting_deletion(client, name).await?;
+                    let restore = client.restore_secret().secret_id(name).send().await;
+                    restore.map_err(|e| error(name, e))?;
+                }
+                _ => return Err(error(name, refused)),
+            }
+            put().await.map(drop).map_err(|e| error(name, e))
+        })
+    }
+
+    fn delete<'a>(&'a self, name: &'a str, _: CallOptions) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move {
+            let client = self.client().await;
+            let Err(e) = client.delete_secret().secret_id(name).send().await else {
+                return Ok(());
+            };
+            match e.code() {
+                Some("ResourceNotFoundException") => Ok(()),
+                // AWS's answer for a secret already awaiting deletion, which counts as deleted.
+                Some("InvalidRequestException") => awaiting_deletion(client, name).await,
+                _ => Err(error(name, e)),
+            }
+        })
+    }
+
+    fn list<'a>(
+        &'a self,
+        prefix: &'a str,
+        _: CallOptions,
+    ) -> BoxFuture<'a, Result<Vec<String>, Error>> {
+        Box::pin(async move {
+            // No AWS name holds another character or is longer, and the filter
+            // would read a leading `!` as a negation.
+            let named = |b: u8| b.is_ascii_alphanumeric() || b"/_+=.@-".contains(&b);
+            if !prefix.bytes().all(named) || prefix.len() > 512 {
+                return Ok(Vec::new());
+            }
+            let mut request = self.client().await.list_secrets();
+            if !prefix.is_empty() {
+                let by_name = Filter::builder().key(FilterNameStringType::Name);
+                request = request.filters(by_name.values(prefix).build());
+            }
+            let mut pages = request.into_paginator().page_size(100).send();
+            let mut names = Vec::new();
+            while let Some(page) = pages.next().await {
+                let page = page.map_err(|e| error(prefix, e))?;
+                let secrets = page.secret_list.unwrap_or_default();
+                names.extend(secrets.into_iter().filter_map(|s| s.name));
+            }
+            Ok(names)
+        })
+    }
 }
 
 impl SecretsManager {
-    async fn load(&self) -> Client {
-        let mut loader = aws_config::defaults(BehaviorVersion::latest());
-        if let Some(region) = &self.region {
-            loader = loader.region(Region::new(region.clone()));
-        }
-        if let Some(http_client) = &self.http_client {
-            loader = loader.http_client(http_client.clone());
-        }
-        Client::new(&loader.load().await)
+    async fn client(&self) -> &Client {
+        self.client
+            .get_or_init(|| async {
+                let mut loader = aws_config::defaults(BehaviorVersion::latest());
+                if let Some(region) = &self.region {
+                    loader = loader.region(Region::new(region.clone()));
+                }
+                if let Some(http_client) = &self.http_client {
+                    loader = loader.http_client(http_client.clone());
+                }
+                Client::new(&loader.load().await)
+            })
+            .await
+    }
+}
+
+/// After an `InvalidRequestException`: Ok when the secret is awaiting deletion.
+/// Otherwise the secret is there and the store refused for a reason of its own.
+async fn awaiting_deletion(client: &Client, name: &str) -> Result<(), Error> {
+    let described = client.describe_secret().secret_id(name).send().await;
+    match described.map_err(|e| error(name, e))?.deleted_date {
+        Some(_) => Ok(()),
+        None => Err(Error::new(
+            Kind::Unavailable,
+            "the store answered with an error (InvalidRequestException)",
+        )),
     }
 }
 
 /// Of the SDK's error, only its code is kept, or the connection's own failure:
 /// its other errors carry the store's answer, or what the credentials came from.
-fn error(name: &str, e: SdkError<GetSecretValueError, HttpResponse>) -> Error {
+fn error<E>(name: &str, e: SdkError<E, HttpResponse>) -> Error
+where
+    E: ProvideErrorMetadata + std::error::Error + Send + Sync + 'static,
+{
     match e.code() {
         // A name the store does not accept, or a secret scheduled for deletion.
         Some(

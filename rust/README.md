@@ -34,7 +34,7 @@ store.delete("myapp/old", options).await?;
 let names = store.list("myapp/", options).await?; // every name that begins with "myapp/", sorted
 ```
 
-A provider answers `unsupported` to a call it does not do: for now, `aws-secrets-manager` only reads.
+A provider of your own answers `unsupported` to a call it does not do.
 
 `file` and `memory` are always in; `vault` (also accepted as `openbao`) and `aws-secrets-manager` are features, off by default. Async, on tokio; Rust 1.88 and newer. Both features reach their store over rustls with aws-lc-rs, which needs a C compiler to build.
 
