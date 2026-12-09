@@ -28,5 +28,5 @@ github.com/aws/aws-sdk-go-v2/service/sts v1.55.0 h1:GywgLfRKKsclkmCR2GzRqzLhYUx1
 github.com/aws/aws-sdk-go-v2/service/sts v1.55.0/go.mod h1:3skcGfglqLhKpz95YNfXrpAZAFZz8OYkj/MH5JxDxkI=
 github.com/aws/smithy-go v1.28.13 h1:cBdveQH7NJe99gJKArwOKc11/57r17Gjq374TgDs6LY=
 github.com/aws/smithy-go v1.28.13/go.mod h1:YE2RhdIuDbA5E5bTdciG9KrW3+TiEONeUWCqxX9i1Fc=
-github.com/native-sherlock/kleidouchos/go v0.2.0 h1:a4sXXi3Qtrq7SKc6/oZ3RFCOOWrk7eVExwuy8TOEhjg=
-github.com/native-sherlock/kleidouchos/go v0.2.0/go.mod h1:M21HaIwp4t8WRvbUAUVRhCCaPD1AkbRKmYM28AxSngM=
+github.com/native-sherlock/kleidouchos/go v0.3.0 h1:sT+3o3aSb0g4eEaUpYmvtioQ3dSiO+Q7GC6iPuFfEg0=
+github.com/native-sherlock/kleidouchos/go v0.3.0/go.mod h1:M21HaIwp4t8WRvbUAUVRhCCaPD1AkbRKmYM28AxSngM=
