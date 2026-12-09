@@ -4,14 +4,16 @@ Config: ``address``, an http or https URL with no query or fragment; ``mount``, 
 a ``/`` at either end dropped, with no empty, ``.`` or ``..`` part and no ``%``, ``?`` or ``#``;
 ``auth``, whose ``method`` is ``kubernetes``, with ``role``, ``tokenFile`` and ``path`` (default
 ``kubernetes``, as ``mount``), or ``token``, with ``tokenFile``; and in
-code an optional ``httpClient``, an ``httpx.AsyncClient``. A name is read from
-``<address>/v1/<mount>/data/<name>``, the key-value store version 2. A token the store refuses leads to
-one fresh sign-in, and concurrent reads share it.
+code an optional ``httpClient``, an ``httpx.AsyncClient``. A name is read from and written to
+``<address>/v1/<mount>/data/<name>``, the key-value store version 2, and deleted, every version, at
+``<address>/v1/<mount>/metadata/<name>``; ``list`` walks ``metadata`` one folder at a time. A token the
+store refuses leads to one fresh sign-in, and concurrent calls share it.
 
 Needs the ``vault`` extra, ``kleidouchos[vault]``.
 """
 
 import asyncio
+import builtins
 import json
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
@@ -48,29 +50,73 @@ class _Vault:
         self._signing_in = asyncio.Lock()
 
     async def get(self, name: str, *, fresh: bool) -> Secret:
-        segments = name.split("/")
-        # A dot or empty segment would let the name climb out of the mount once the URL is normalised.
-        if any(s in ("", ".", "..") for s in segments):
-            raise KleidouchosError("not_found", "no secret has that name")
-        path = "/".join(quote(s, safe="") for s in segments)
-        url = f"{self._base}/v1/{self._mount}/data/{path}"
+        url = self._url("data", _checked(name))
         async with self._connection() as client:
-            token = await self._session(client, None)
-            response = await self._send(client, "GET", url, token)
-            if response.status_code in (401, 403):
-                token = await self._session(client, token)
-                response = await self._send(client, "GET", url, token)
-        match response.status_code:
-            case 200:
-                return _secret(response.content)
-            case 404:
-                raise KleidouchosError("not_found", "no secret has that name")
-            case 401 | 403:
-                raise KleidouchosError("denied", "the store refused the caller")
-            case status:
-                raise KleidouchosError(
-                    "unavailable", f"the store answered with status {status}"
-                )
+            response = await self._request(client, "GET", url)
+        if response.status_code == 404:
+            raise KleidouchosError("not_found", "no secret has that name")
+        return _secret(response.content)
+
+    async def set(self, name: str, value: bytes) -> None:
+        url = self._url("data", _checked(name))
+        fields = (
+            Secret(value).fields()
+        )  # invalid_value, with no part of the value, unless an object of strings
+        async with self._connection() as client:
+            response = await self._request(client, "POST", url, {"data": fields})
+        if response.status_code == 404:
+            raise KleidouchosError("unavailable", "the store answered with status 404")
+
+    async def delete(self, name: str) -> None:
+        url = self._url("metadata", _checked(name))
+        async with self._connection() as client:
+            await self._request(client, "DELETE", url)  # 404: already gone
+
+    async def list(self, prefix: str) -> builtins.list[str]:
+        names: builtins.list[str] = []
+        folders = [prefix[: prefix.rfind("/") + 1]]  # the folder the prefix is in
+        async with self._connection() as client:
+            while folders:
+                folder = folders.pop()
+                if folder and _climbs(folder[:-1]):
+                    continue
+                url = self._url("metadata", folder)
+                response = await self._request(client, "LIST", url)
+                if response.status_code == 404:  # no names there
+                    continue
+                for key in _keys(response.content):
+                    path = folder + key
+                    if not key.endswith("/"):
+                        names.append(path)
+                    elif path.startswith(prefix) or prefix.startswith(path):
+                        folders.append(path)
+        return names
+
+    def _url(self, kind: str, path: str) -> str:
+        encoded = "/".join(quote(s, safe="") for s in path.split("/"))
+        return f"{self._base}/v1/{self._mount}/{kind}/{encoded}"
+
+    async def _request(
+        self,
+        client: httpx.AsyncClient,
+        method: str,
+        url: str,
+        payload: object = None,
+    ) -> httpx.Response:
+        """The store's answer, a 2xx or a 404, after one fresh sign-in if it refused the token."""
+        token = await self._session(client, None)
+        response = await self._send(client, method, url, token, payload)
+        if response.status_code in (401, 403):
+            token = await self._session(client, token)
+            response = await self._send(client, method, url, token, payload)
+        status = response.status_code
+        if status in (401, 403):
+            raise KleidouchosError("denied", "the store refused the caller")
+        if status != 404 and not response.is_success:
+            raise KleidouchosError(
+                "unavailable", f"the store answered with status {status}"
+            )
+        return response
 
     @asynccontextmanager
     async def _connection(self) -> AsyncIterator[httpx.AsyncClient]:
@@ -130,7 +176,7 @@ class _Vault:
         method: str,
         url: str,
         token: str,
-        payload: dict[str, str] | None = None,
+        payload: object = None,
     ) -> httpx.Response:
         headers = {"X-Vault-Token": token} if token else {}
         try:
@@ -165,6 +211,30 @@ def _secret(body: bytes) -> Secret:
     return Secret(
         json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode()
     )
+
+
+def _keys(body: bytes) -> list[str]:
+    answer = _json(body)
+    data = answer.get("data") if isinstance(answer, dict) else None
+    keys = data.get("keys") if isinstance(data, dict) else None
+    if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+        raise KleidouchosError(
+            "unavailable",
+            "the store's list is not what a key-value store version 2 gives",
+        )
+    return keys
+
+
+def _checked(name: str) -> str:
+    """The name, or ``not_found`` if it climbs: get, set and delete refuse the same names."""
+    if _climbs(name):
+        raise KleidouchosError("not_found", "no secret has that name")
+    return name
+
+
+def _climbs(path: str) -> bool:
+    """Whether a part is empty or a dot, which would climb out of the mount once the URL is normalised."""
+    return any(s in ("", ".", "..") for s in path.split("/"))
 
 
 def _text(config: Mapping[str, Any], key: str) -> str:
@@ -215,8 +285,7 @@ def _open(config: Config) -> _Vault:
 def _plain(path: str) -> bool:
     """Whether a mount names one place as written: no empty or dot part, and no ``%``, which
     another client could decode into one, nor a ``?`` or ``#``."""
-    parts_ok = all(s not in ("", ".", "..") for s in path.split("/"))
-    return parts_ok and not any(c in path for c in "%?#")
+    return not _climbs(path) and not any(c in path for c in "%?#")
 
 
 register("vault", _open)

@@ -22,7 +22,7 @@ Your code asks for a secret by name. Plain configuration says which store to ask
 - **Stores:** HashiCorp Vault and OpenBao, AWS Secrets Manager, a folder of files, and an in-memory store for tests. Another store is one provider away.
 - **TypeScript, Go, Rust and Python**, built to one [specification](docs/specification.md) and tested against the same [conformance cases](conformance/).
 - **No dependency you do not use.** Each provider is its own import path, Go module, Rust feature or Python extra, so the Vault provider never pulls in the AWS SDK.
-- **Reads, writes, deletes and lists**, with typed errors you can tell apart without reading messages, and no secret value or token in any error or log line. A provider answers `unsupported` to a call it does not do: for now, `vault` and `aws-secrets-manager` only read.
+- **Reads, writes, deletes and lists**, with typed errors you can tell apart without reading messages, and no secret value or token in any error or log line. A provider answers `unsupported` to a call it does not do: for now, `aws-secrets-manager` only reads.
 
 ## Install
 

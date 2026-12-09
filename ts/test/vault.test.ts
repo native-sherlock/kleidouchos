@@ -129,9 +129,15 @@ function start(which: keyof typeof stores): Promise<string> {
       type: "kv",
       options: { version: "2" },
     });
-    await api(address, "PUT", "sys/policies/acl/kv-read", {
-      policy:
-        'path "secret/data/*" { capabilities = ["read"] }\npath "kv/data/*" { capabilities = ["read"] }',
+    await api(address, "PUT", "sys/policies/acl/myapp", {
+      policy: ["secret", "kv"]
+        .map(
+          (m) =>
+            `path "${m}/data/*" { capabilities = ["create", "update", "read"] }\n` +
+            `path "${m}/metadata" { capabilities = ["list"] }\n` +
+            `path "${m}/metadata/*" { capabilities = ["delete", "list"] }`,
+        )
+        .join("\n"),
     });
     await api(address, "POST", "sys/auth/kubernetes", { type: "kubernetes" });
     await api(address, "POST", "auth/kubernetes/config", {
@@ -144,12 +150,23 @@ function start(which: keyof typeof stores): Promise<string> {
     await api(address, "POST", "auth/kubernetes/role/myapp", {
       bound_service_account_names: "myapp",
       bound_service_account_namespaces: "default",
-      policies: "kv-read",
+      policies: "myapp",
       ttl: "1h",
     });
     return address;
   })();
   return running[which];
+}
+
+/** Deletes every name under `folder` of `mount`, as root. */
+async function empty(address: string, mount: string, folder = "") {
+  const at = (path: string) =>
+    `${mount}/metadata/${path.split("/").map(encodeURIComponent).join("/")}`;
+  const res = await api(address, "GET", `${at(folder)}?list=true`);
+  if (res.status === 404) return;
+  for (const key of (await res.json()).data.keys as string[])
+    if (key.endsWith("/")) await empty(address, mount, folder + key);
+    else await api(address, "DELETE", at(folder + key));
 }
 
 after(() => {
@@ -171,7 +188,8 @@ for (const which of ["vault", "openbao"] as const) {
       ) || "secret";
     const dir = await mkdtemp(join(tmpdir(), "kleidouchos-vault-"));
     const tokenFile = join(dir, "token");
-    const seeded: string[] = [];
+    // Each case sees only its own names: both mounts are emptied, every version of every name.
+    for (const m of ["secret", "kv"]) await empty(address, m);
     // KV v2 holds objects only, so a case seeds vault with JSON objects.
     const put = async (values: NonNullable<typeof c.seed>) => {
       for (const [name, v] of Object.entries(values)) {
@@ -182,7 +200,6 @@ for (const which of ["vault", "openbao"] as const) {
         if (!data || typeof data !== "object" || Array.isArray(data))
           throw new Error(`vault is seeded with JSON objects only: ${name}`);
         await api(address, "POST", `${mount}/data/${name}`, { data });
-        seeded.push(name);
       }
     };
     await put(c.seed ?? {});
@@ -202,11 +219,13 @@ for (const which of ["vault", "openbao"] as const) {
         );
       if (url.endsWith("/auth/kubernetes/login")) signins++;
       else lastToken = new Headers(init?.headers).get("X-Vault-Token") ?? "";
-      if (fault === "refuses" && url.includes("/data/"))
+      // Every call on the mount's secrets, reads, writes and lists alike; signing in still works.
+      const onMount = url.includes(`/v1/${mount}/`);
+      if (fault === "refuses" && onMount)
         return new Response('{"errors":["permission denied SENTINEL-value"]}', {
           status: 403,
         });
-      if (fault === "errors" && url.includes("/data/"))
+      if (fault === "errors" && onMount)
         return new Response('{"errors":["internal error SENTINEL-value"]}', {
           status: 500,
         });
@@ -228,7 +247,7 @@ for (const which of ["vault", "openbao"] as const) {
     else if (auth?.method === "token") {
       const created = await (
         await api(address, "POST", "auth/token/create", {
-          policies: ["kv-read"],
+          policies: ["myapp"],
           ttl: "1h",
         })
       ).json();
@@ -243,8 +262,6 @@ for (const which of ["vault", "openbao"] as const) {
       },
       signins: () => signins,
       async close() {
-        for (const name of seeded)
-          await api(address, "DELETE", `${mount}/metadata/${name}`);
         await rm(dir, { recursive: true, force: true });
       },
     };

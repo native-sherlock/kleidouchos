@@ -1,5 +1,6 @@
 // Package vault is the "vault" provider, also registered as "openbao": HashiCorp
-// Vault and OpenBao, which keeps Vault's API, read from the key-value store version 2.
+// Vault and OpenBao, which keeps Vault's API, read, written, deleted and listed
+// in the key-value store version 2.
 package vault
 
 import (
@@ -104,40 +105,147 @@ func newStore(cfg kleidouchos.Config) (*store, error) {
 }
 
 func (s *store) Get(ctx context.Context, name string, _ *kleidouchos.GetOptions) (*kleidouchos.Secret, error) {
-	segs := strings.Split(name, "/")
-	for i, seg := range segs {
-		if seg == "" || seg == "." || seg == ".." {
-			return nil, kleidouchos.Errorf(kleidouchos.NotFound, nil, "no secret %q", name)
-		}
-		segs[i] = url.PathEscape(seg)
-	}
-	endpoint := s.base.JoinPath("v1", s.mount, "data").String() + "/" + strings.Join(segs, "/")
-
-	token, gen, err := s.current(ctx)
+	target, err := s.secretURL("data", name)
 	if err != nil {
 		return nil, err
 	}
-	for refreshed := false; ; refreshed = true {
-		status, body, err := s.do(ctx, http.MethodGet, endpoint, token, nil)
-		if err != nil {
-			return nil, err
+	status, body, err := s.call(ctx, http.MethodGet, target, nil)
+	switch {
+	case err != nil:
+		return nil, err
+	case status == http.StatusOK:
+		return parse(body)
+	case status == http.StatusNotFound:
+		return nil, noSecret(name)
+	}
+	return nil, answered(status)
+}
+
+// Set writes value's fields as a new version of name.
+func (s *store) Set(ctx context.Context, name string, value []byte) error {
+	target, err := s.secretURL("data", name)
+	if err != nil {
+		return err
+	}
+	fields, err := kleidouchos.NewSecret(value).Fields() // its error holds no part of the value
+	if err != nil {
+		return err
+	}
+	payload, _ := json.Marshal(map[string]any{"data": fields})
+	status, _, err := s.call(ctx, http.MethodPost, target, payload)
+	if err != nil || status/100 == 2 {
+		return err
+	}
+	return answered(status)
+}
+
+// Delete removes every version of name, for good.
+func (s *store) Delete(ctx context.Context, name string) error {
+	target, err := s.secretURL("metadata", name)
+	if err != nil {
+		return err
+	}
+	status, _, err := s.call(ctx, http.MethodDelete, target, nil)
+	if err != nil || status/100 == 2 || status == http.StatusNotFound {
+		return err
+	}
+	return answered(status)
+}
+
+// List walks the folders, from the one prefix is in, that could hold a name
+// beginning with prefix, one request each. The Client filters and sorts.
+func (s *store) List(ctx context.Context, prefix string) ([]string, error) {
+	return s.walk(ctx, prefix[:strings.LastIndex(prefix, "/")+1], prefix, nil)
+}
+
+// walk adds to names those in folder, "" or ending in "/", and in its subfolders
+// whose path begins with prefix or is the start of it.
+func (s *store) walk(ctx context.Context, folder, prefix string, names []string) ([]string, error) {
+	target := s.base.JoinPath("v1", s.mount, "metadata").String() + "/"
+	if folder != "" {
+		escaped, ok := escape(strings.TrimSuffix(folder, "/"))
+		if !ok { // an empty or dot part would name another folder, as a name with one is refused
+			return names, nil
 		}
+		target += escaped + "/"
+	}
+	status, body, err := s.call(ctx, "LIST", target, nil)
+	switch {
+	case err != nil:
+		return nil, err
+	case status == http.StatusNotFound:
+		return names, nil
+	case status != http.StatusOK:
+		return nil, answered(status)
+	}
+	var r struct{ Data struct{ Keys []string } }
+	if err := json.Unmarshal(body, &r); err != nil {
+		return nil, kleidouchos.Errorf(kleidouchos.Unavailable, nil, "the store's list answer is not what a key-value store version 2 gives")
+	}
+	for _, k := range r.Data.Keys {
+		full := folder + k
 		switch {
-		case status == http.StatusOK:
-			return parse(body)
-		case status == http.StatusNotFound:
-			return nil, kleidouchos.Errorf(kleidouchos.NotFound, nil, "no secret %q", name)
-		case status == http.StatusUnauthorized || status == http.StatusForbidden:
-			if refreshed {
-				return nil, kleidouchos.Errorf(kleidouchos.Denied, nil, "the store refused the caller")
-			}
-			if token, gen, err = s.refresh(ctx, gen); err != nil {
+		case !strings.HasSuffix(k, "/"):
+			names = append(names, full)
+		case strings.HasPrefix(full, prefix) || strings.HasPrefix(prefix, full):
+			if names, err = s.walk(ctx, full, prefix, names); err != nil {
 				return nil, err
 			}
-		default:
-			return nil, kleidouchos.Errorf(kleidouchos.Unavailable, nil, "the store answered with status %d", status)
 		}
 	}
+	return names, nil
+}
+
+// secretURL is name's URL under kind, "data" or "metadata". A name with an empty
+// or dot part is not_found: it would climb out of the mount once the URL is cleaned.
+func (s *store) secretURL(kind, name string) (string, error) {
+	escaped, ok := escape(name)
+	if !ok {
+		return "", noSecret(name)
+	}
+	return s.base.JoinPath("v1", s.mount, kind).String() + "/" + escaped, nil
+}
+
+// escape percent-encodes each part of name, and reports whether every part is
+// neither empty, "." nor "..".
+func escape(name string) (string, bool) {
+	segs := strings.Split(name, "/")
+	ok := true
+	for i, seg := range segs {
+		ok = ok && seg != "" && seg != "." && seg != ".."
+		segs[i] = url.PathEscape(seg)
+	}
+	return strings.Join(segs, "/"), ok
+}
+
+// call sends one request with the current token. When the store refuses the
+// token, it signs in again once, shared with concurrent calls, and a second
+// refusal is denied. Any other answer is the caller's to read.
+func (s *store) call(ctx context.Context, method, target string, payload []byte) (int, []byte, error) {
+	token, gen, err := s.current(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	for refreshed := false; ; refreshed = true {
+		status, body, err := s.do(ctx, method, target, token, payload)
+		if err != nil || (status != http.StatusUnauthorized && status != http.StatusForbidden) {
+			return status, body, err
+		}
+		if refreshed {
+			return 0, nil, kleidouchos.Errorf(kleidouchos.Denied, nil, "the store refused the caller")
+		}
+		if token, gen, err = s.refresh(ctx, gen); err != nil {
+			return 0, nil, err
+		}
+	}
+}
+
+func noSecret(name string) error {
+	return kleidouchos.Errorf(kleidouchos.NotFound, nil, "no secret %q", name)
+}
+
+func answered(status int) error {
+	return kleidouchos.Errorf(kleidouchos.Unavailable, nil, "the store answered with status %d", status)
 }
 
 func parse(body []byte) (*kleidouchos.Secret, error) {

@@ -12,12 +12,14 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -275,6 +277,7 @@ async def call(store: Store, step: dict[str, Any], namespace: str) -> None:
 # Reviewer below gives, counting each one as a sign-in.
 
 ROOT_TOKEN = "SENTINEL-token-root"
+MOUNTS = ("secret", "kv")  # emptied before each case
 STORES = {
     "vault": ("hashicorp/vault:latest", "VAULT"),
     "openbao": ("openbao/openbao:latest", "BAO"),
@@ -373,8 +376,13 @@ def configure(address: str, reviewer: str, ca: str) -> None:
     else:
         raise RuntimeError(f"no store came up at {address}")
     api(address, "POST", "sys/mounts/kv", {"type": "kv", "options": {"version": "2"}})
-    policy = 'path "secret/data/*" { capabilities = ["read"] }\npath "kv/data/*" { capabilities = ["read"] }'
-    api(address, "PUT", "sys/policies/acl/kv-read", {"policy": policy})
+    policy = "".join(
+        f'path "{m}/data/*" {{ capabilities = ["create", "update", "read"] }}\n'
+        f'path "{m}/metadata/*" {{ capabilities = ["delete", "list"] }}\n'
+        f'path "{m}/metadata" {{ capabilities = ["list"] }}\n'
+        for m in MOUNTS
+    )
+    api(address, "PUT", "sys/policies/acl/kv-write", {"policy": policy})
     api(address, "POST", "sys/auth/kubernetes", {"type": "kubernetes"})
     api(
         address,
@@ -393,7 +401,7 @@ def configure(address: str, reviewer: str, ca: str) -> None:
         "bound_service_account_namespaces": "default",
         "ttl": "1h",
     }
-    api(address, "POST", "auth/kubernetes/role/myapp", role | {"policies": "kv-read"})
+    api(address, "POST", "auth/kubernetes/role/myapp", role | {"policies": "kv-write"})
     api(
         address, "POST", "auth/kubernetes/role/myapp-denied", role
     )  # signs in, reads nothing
@@ -433,13 +441,14 @@ def stores(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]
 
 
 class Errors(httpx.AsyncBaseTransport):
-    """A store that answers every read with an error of its own, and signs in as usual."""
+    """A store that answers every call on the mount with an error of its own, and signs in as usual."""
 
-    def __init__(self) -> None:
+    def __init__(self, mount: str) -> None:
+        self._mount = f"/v1/{mount}/"
         self._store = httpx.AsyncHTTPTransport()
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        if "/data/" in request.url.path:
+        if request.url.path.startswith(self._mount):
             return httpx.Response(
                 500, json={"errors": ["internal error SENTINEL-value"]}
             )
@@ -452,7 +461,6 @@ class VaultFixture:
     def __init__(self, address: str, case: Case, tmp: Path) -> None:
         self.address = address
         self.mount = case.get("config", {}).get("mount", "secret").strip("/")
-        self.seeded: list[str] = []
         self.base = Reviewer.reviews
         self.hangs: socket.socket | None = None
         token_file = tmp / "token"
@@ -476,16 +484,42 @@ class VaultFixture:
                     f"http://127.0.0.1:{self.hangs.getsockname()[1]}"
                 )
             case "errors":
-                self.config["httpClient"] = httpx.AsyncClient(transport=Errors())
+                self.config["httpClient"] = httpx.AsyncClient(
+                    transport=Errors(self.mount)
+                )
+        for mount in MOUNTS:
+            for name in self.names(mount, ""):
+                api(self.address, "DELETE", f"{mount}/metadata/{quote(name)}")
         self.set(case.get("seed", {}))
+
+    def names(self, mount: str, folder: str) -> list[str]:
+        """Every name in the folder and below it, as root."""
+        try:
+            answer = api(self.address, "LIST", f"{mount}/metadata/{quote(folder)}")
+        except urllib.error.HTTPError as err:
+            if err.code == 404:  # an empty folder
+                return []
+            raise
+        keys: list[str] = answer["data"]["keys"]
+        return [
+            name
+            for key in keys
+            for name in (
+                self.names(mount, folder + key) if key.endswith("/") else [folder + key]
+            )
+        ]
 
     def set(self, values: dict[str, Value]) -> None:
         for name, value in values.items():
             # A key-value store holds fields only, so a case that seeds anything else lists no vault.
             fields = json.loads(as_bytes(value))
             assert isinstance(fields, dict), f"the seed of {name} is not a JSON object"
-            api(self.address, "POST", f"{self.mount}/data/{name}", {"data": fields})
-            self.seeded.append(name)
+            api(
+                self.address,
+                "POST",
+                f"{self.mount}/data/{quote(name)}",
+                {"data": fields},
+            )
 
     def revoke_token(self) -> None:
         """Revokes every token the kubernetes method gave, as if it had expired."""
@@ -510,8 +544,6 @@ class VaultFixture:
         return Reviewer.reviews - self.base
 
     def close(self) -> None:
-        for name in self.seeded:
-            api(self.address, "DELETE", f"{self.mount}/metadata/{name}")
         if self.hangs:
             self.hangs.close()
 

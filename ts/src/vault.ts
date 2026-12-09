@@ -24,7 +24,8 @@ const trimmed = (v: unknown, otherwise: string) =>
  * Vault and OpenBao, which keeps Vault's API. Config: `address`, `mount` (default `secret`; a `/`
  * at either end is dropped), `auth` (`kubernetes` with `role`, `tokenFile`, `path`, default
  * `kubernetes`, as `mount`; or `token` with `tokenFile`), and in code an optional `fetch`. A token the store refuses leads to one
- * fresh sign-in; concurrent reads share it, and each keeps its own signal and limit.
+ * fresh sign-in; concurrent calls share it, and each keeps its own signal and limit. `set` takes a
+ * JSON object of strings only, as the key-value store holds fields.
  */
 const vault: Factory = (config: Config) => {
   const { address, mount: given, auth, fetch: send = fetch } = config;
@@ -142,36 +143,87 @@ const vault: Factory = (config: Config) => {
     }
   }
 
-  const read = (t: string, name: string, signal: AbortSignal) =>
-    reach(
-      url(`${mount}/data/${name.split("/").map(encodeURIComponent).join("/")}`),
-      {
-        headers: { "X-Vault-Token": t },
-        signal,
-      },
+  // A name's or folder's path under `<mount>/<kind>/`, each part encoded so none can end or leave it.
+  const at = (kind: "data" | "metadata", name: string) =>
+    url(
+      `${mount}/${kind}/${name.split("/").map(encodeURIComponent).join("/")}`,
     );
+  const notFound = () =>
+    new KleidouchosError("not_found", "no secret has that name");
+  const unavailable = (res: Response) =>
+    new KleidouchosError("unavailable", `the store answered ${res.status}`);
+  // One call with the current token, and once more after one fresh sign-in if the store refuses it.
+  async function ask(
+    u: string,
+    init: RequestInit & { signal: AbortSignal },
+  ): Promise<Response> {
+    const as = (t: string) =>
+      reach(u, { ...init, headers: { "X-Vault-Token": t } });
+    const first = await session(undefined, init.signal);
+    let res = await as(first);
+    if (res.status === 401 || res.status === 403)
+      res = await as(await session(first, init.signal));
+    if (res.status === 401 || res.status === 403)
+      throw new KleidouchosError("denied", "the store refused the caller");
+    return res;
+  }
 
   return {
     async get(name, { signal }) {
-      if (climbs(name))
-        throw new KleidouchosError("not_found", "no secret has that name");
-      const first = await session(undefined, signal);
-      let res = await read(first, name, signal);
-      if (res.status === 401 || res.status === 403)
-        res = await read(await session(first, signal), name, signal);
-      if (res.status === 401 || res.status === 403)
-        throw new KleidouchosError("denied", "the store refused the caller");
-      if (res.status === 404)
-        throw new KleidouchosError("not_found", "no secret has that name");
-      if (!res.ok)
-        throw new KleidouchosError(
-          "unavailable",
-          `the store answered ${res.status}`,
-        );
+      if (climbs(name)) throw notFound();
+      const res = await ask(at("data", name), { signal });
+      if (res.status === 404) throw notFound();
+      if (!res.ok) throw unavailable(res);
       const data = (await res.json().catch(() => undefined))?.data?.data;
-      if (typeof data !== "object" || data === null)
-        throw new KleidouchosError("not_found", "no secret has that name");
+      if (typeof data !== "object" || data === null) throw notFound();
       return new Secret(new TextEncoder().encode(JSON.stringify(data)));
+    },
+    async set(name, value, { signal }) {
+      if (climbs(name)) throw notFound();
+      // The key-value store holds fields only: anything else is invalid_value, before any request.
+      const data = new Secret(value).fields();
+      const res = await ask(at("data", name), {
+        method: "POST",
+        body: JSON.stringify({ data }),
+        signal,
+      });
+      if (!res.ok) throw unavailable(res);
+    },
+    async delete(name, { signal }) {
+      if (climbs(name)) throw notFound();
+      // The metadata, so every version goes for good.
+      const res = await ask(at("metadata", name), { method: "DELETE", signal });
+      if (!res.ok && res.status !== 404) throw unavailable(res);
+    },
+    async list(prefix, { signal }) {
+      // From the folder the prefix is in; `open` filters the names and sorts them.
+      const start = prefix.slice(0, prefix.lastIndexOf("/") + 1);
+      // A folder with an empty or dot part is refused, as a name with one is.
+      if (start !== "" && climbs(start.slice(0, -1))) return [];
+      const names: string[] = [];
+      const walk = async (folder: string): Promise<void> => {
+        // Vault's GET with list=true is its LIST, which some fetch implementations, Bun's among them, cannot send.
+        const res = await ask(`${at("metadata", folder)}?list=true`, {
+          signal,
+        });
+        if (res.status === 404) return;
+        if (!res.ok) throw unavailable(res);
+        const keys = (await res.json().catch(() => undefined))?.data?.keys;
+        if (!Array.isArray(keys))
+          throw new KleidouchosError(
+            "unavailable",
+            "the store's list had no keys",
+          );
+        for (const key of keys as string[]) {
+          const path = folder + key;
+          if (!key.endsWith("/")) names.push(path);
+          // Only a folder that could hold a name beginning with the prefix.
+          else if (path.startsWith(prefix) || prefix.startsWith(path))
+            await walk(path);
+        }
+      };
+      await walk(start);
+      return names;
     },
   };
 };

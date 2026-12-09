@@ -334,10 +334,6 @@ async fn run(provider: &str) {
             Outcome::Skipped(why) => skipped.push(format!("{name}: {why}")),
             Outcome::Failed(why) => failed.push(format!("{name}: {why}")),
         }
-        #[cfg(feature = "vault")]
-        if let Fixture::Vault(v) = &fx {
-            v.clean().await;
-        }
         #[cfg(feature = "aws-secrets-manager")]
         if let Fixture::Aws(a) = &fx {
             a.clean().await;
@@ -615,8 +611,8 @@ async fn aws_secrets_manager() {
 mod vault {
     use std::path::{Path, PathBuf};
     use std::process::Command;
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use reqwest::{Client, Method};
@@ -818,10 +814,19 @@ mod vault {
             }
             let kv = json!({ "type": "kv", "options": { "version": "2" } });
             dev.must("POST", "sys/mounts/kv", kv).await;
-            let policy = "path \"secret/data/*\" { capabilities = [\"read\"] }\npath \"kv/data/*\" { capabilities = [\"read\"] }";
+            let policy: String = ["secret", "kv"]
+                .map(|m| {
+                    format!(
+                        r#"path "{m}/data/*" {{ capabilities = ["create", "update", "read"] }}
+path "{m}/metadata" {{ capabilities = ["delete", "list"] }}
+path "{m}/metadata/*" {{ capabilities = ["delete", "list"] }}
+"#
+                    )
+                })
+                .concat();
             dev.must(
                 "PUT",
-                "sys/policies/acl/kv-read",
+                "sys/policies/acl/kv-write",
                 json!({ "policy": policy }),
             )
             .await;
@@ -845,11 +850,11 @@ mod vault {
                 "bound_service_account_namespaces": "default",
                 "ttl": "1h",
             });
-            let mut reading = role.clone();
-            reading["policies"] = json!("kv-read");
-            dev.must("POST", "auth/kubernetes/role/myapp", reading)
+            let mut writing = role.clone();
+            writing["policies"] = json!("kv-write");
+            dev.must("POST", "auth/kubernetes/role/myapp", writing)
                 .await;
-            // Signs in, but may read nothing.
+            // Signs in, but may read, write or list nothing.
             dev.must("POST", "auth/kubernetes/role/myapp-denied", role)
                 .await;
             dev
@@ -878,6 +883,27 @@ mod vault {
             (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
         }
 
+        /// Deletes every secret in the mounts `secret` and `kv`, so a case sees only its own.
+        async fn empty(&self) {
+            let mut folders = vec!["secret/metadata/".to_owned(), "kv/metadata/".to_owned()];
+            while let Some(folder) = folders.pop() {
+                let (_, listed) = self.api("LIST", &folder, None).await;
+                let keys = listed["data"]["keys"].as_array().cloned();
+                for key in keys.iter().flatten().filter_map(Value::as_str) {
+                    // A name keeps its `%`, `?` and `#`, so they are encoded in the path.
+                    let key = key
+                        .replace('%', "%25")
+                        .replace('?', "%3F")
+                        .replace('#', "%23");
+                    let path = format!("{folder}{key}");
+                    match key.ends_with('/') {
+                        true => folders.push(path),
+                        false => _ = self.must("DELETE", &path, Value::Null).await,
+                    }
+                }
+            }
+        }
+
         async fn must(&self, method: &str, path: &str, body: Value) -> Value {
             let body = (!body.is_null()).then_some(body);
             let (status, answer) = self.api(method, path, body).await;
@@ -889,8 +915,8 @@ mod vault {
         }
     }
 
-    /// One case's view of the store: its mount, its address (the store's, or a
-    /// faulty one in front of it), its token file and the names it seeded.
+    /// One case's view of the store, emptied: its mount, its address (the store's,
+    /// or a faulty one in front of it) and its token file.
     pub struct Fixture {
         dev: Arc<Dev>,
         mount: String,
@@ -898,14 +924,17 @@ mod vault {
         token_file: PathBuf,
         token: Option<String>,
         refuses: bool,
-        seeded: Mutex<Vec<String>>,
         base: u64,
     }
 
     impl Fixture {
         pub async fn new(dev: Arc<Dev>, case: &Value, index: usize) -> Fixture {
+            dev.empty().await;
             let dir = dev.dir().join(index.to_string());
             std::fs::create_dir_all(&dir).unwrap();
+            let mount = case["config"]["mount"].as_str().unwrap_or("secret");
+            // Every request on the mount, data and metadata alike; not the sign-in.
+            let secrets = format!("/v1/{}/", mount.trim_matches('/'));
             let address = match case["store"].as_str() {
                 Some("down") => format!("http://127.0.0.1:{}", free_port()),
                 Some("hangs") => {
@@ -916,8 +945,9 @@ mod vault {
                     let (http, upstream) = (dev.http.clone(), dev.address.clone());
                     let port = serve(move |req| {
                         let (http, upstream) = (http.clone(), upstream.clone());
+                        let fails = req.path.starts_with(&secrets);
                         async move {
-                            if req.path.contains("/data/") {
+                            if fails {
                                 let error = r#"{"errors":["internal error SENTINEL-value"]}"#;
                                 return (500, error.to_owned());
                             }
@@ -930,15 +960,11 @@ mod vault {
                 _ => dev.address.clone(),
             };
             Fixture {
-                mount: case["config"]["mount"]
-                    .as_str()
-                    .unwrap_or("secret")
-                    .to_owned(),
+                mount: mount.to_owned(),
                 address,
                 token_file: dir.join("token"),
                 token: case["token"].as_str().map(str::to_owned),
                 refuses: case["store"] == "refuses",
-                seeded: Mutex::new(Vec::new()),
                 base: dev.reviews.load(Ordering::SeqCst),
                 dev,
             }
@@ -975,7 +1001,6 @@ mod vault {
                 .unwrap_or_else(|| panic!("a vault seed must be a JSON object: {name:?}"));
             let path = format!("{}/data/{name}", self.mount);
             self.dev.must("POST", &path, json!({ "data": data })).await;
-            self.seeded.lock().unwrap().push(name.to_owned());
         }
 
         /// Makes the store refuse every token a Kubernetes sign-in gave, as if each had expired.
@@ -1001,15 +1026,6 @@ mod vault {
 
         pub fn signins(&self) -> u64 {
             self.dev.reviews.load(Ordering::SeqCst) - self.base
-        }
-
-        /// Deletes what the case seeded, so the next case starts from an empty store.
-        pub async fn clean(&self) {
-            let seeded = std::mem::take(&mut *self.seeded.lock().unwrap());
-            for name in seeded {
-                let path = format!("{}/metadata/{name}", self.mount);
-                self.dev.api("DELETE", &path, None).await;
-            }
         }
     }
 

@@ -1,6 +1,8 @@
 //! The `vault` provider, also accepted as `openbao`: HashiCorp Vault, and OpenBao,
-//! which keeps Vault's API, read from the key-value store version 2 at
-//! `GET <address>/v1/<mount>/data/<name>`.
+//! which keeps Vault's API, through the key-value store version 2: it reads with
+//! `GET <address>/v1/<mount>/data/<name>`, writes a new version with `POST` there,
+//! deletes every version with `DELETE <address>/v1/<mount>/metadata/<name>`, and
+//! lists with `LIST` on the folders under `<address>/v1/<mount>/metadata`.
 //!
 //! Settings: `address`, an http or https URL with no query or fragment; `mount`, by
 //! default `secret`, a `/` at either end dropped, with no empty, `.` or `..` part
@@ -10,7 +12,7 @@
 //! `tokenFile` (the store's token). In code, `httpClient`, an [`HttpClient`], for a
 //! private certificate authority or a proxy.
 //!
-//! A token the store refuses leads to one fresh sign-in, which concurrent reads
+//! A token the store refuses leads to one fresh sign-in, which concurrent calls
 //! share, each within its own limit.
 
 use std::path::PathBuf;
@@ -19,7 +21,7 @@ use reqwest::{Method, StatusCode, Url};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-use crate::{BoxFuture, Config, Error, GetOptions, Kind, Secret, Store};
+use crate::{BoxFuture, CallOptions, Config, Error, GetOptions, Kind, Secret, Store};
 
 /// The type of the setting `httpClient`, given in code.
 pub type HttpClient = reqwest::Client;
@@ -87,10 +89,7 @@ pub(crate) fn from_config(config: &Config) -> Result<Box<dyn Store>, Error> {
         })?,
     };
     Ok(Box::new(Vault {
-        data: join(
-            &base,
-            ["v1"].into_iter().chain(mount.split('/')).chain(["data"]),
-        ),
+        mount: join(&base, ["v1"].into_iter().chain(mount.split('/'))),
         login,
         token_file: token_file.into(),
         client,
@@ -99,8 +98,8 @@ pub(crate) fn from_config(config: &Config) -> Result<Box<dyn Store>, Error> {
 }
 
 struct Vault {
-    /// `<address>/v1/<mount>/data`, where names are read.
-    data: Url,
+    /// `<address>/v1/<mount>`.
+    mount: Url,
     /// The Kubernetes method's login URL and role; None for the token method.
     login: Option<(Url, String)>,
     token_file: PathBuf,
@@ -114,37 +113,13 @@ struct Vault {
 impl Store for Vault {
     fn get<'a>(&'a self, name: &'a str, _: GetOptions) -> BoxFuture<'a, Result<Secret, Error>> {
         Box::pin(async move {
-            let not_found = || Error::new(Kind::NotFound, format!("no secret {name:?}"));
-            // An empty or dot segment would let the name climb out of the mount.
-            if name.split('/').any(|s| matches!(s, "" | "." | "..")) {
-                return Err(not_found());
-            }
-            let url = join(&self.data, name.split('/'));
-            let first = self.token(None).await?;
-            let (mut status, mut body) = self.send(Method::GET, &url, Some(&first), None).await?;
-            if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
-                let fresh = self.token(Some(&first)).await?;
-                (status, body) = self.send(Method::GET, &url, Some(&fresh), None).await?;
-            }
-            match status {
-                StatusCode::OK => {}
-                StatusCode::NOT_FOUND => return Err(not_found()),
-                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                    return Err(Error::new(Kind::Denied, "the store refused the caller"));
-                }
-                _ => {
-                    return Err(Error::new(
-                        Kind::Unavailable,
-                        format!("the store answered with status {status}"),
-                    ));
-                }
-            }
-            let answer: Value = serde_json::from_slice(&body).map_err(|_| {
-                Error::new(
-                    Kind::Unavailable,
-                    "the store's answer is not what a key-value store version 2 gives",
-                )
-            })?;
+            let url = self.url("data", name)?;
+            let body = match self.call(Method::GET, &url, None).await? {
+                (StatusCode::OK, body) => body,
+                (StatusCode::NOT_FOUND, _) => return Err(not_found(name)),
+                (status, _) => return Err(unavailable(status)),
+            };
+            let answer: Value = serde_json::from_slice(&body).map_err(|_| not_kv2())?;
             match &answer["data"]["data"] {
                 Value::Null => Err(Error::new(
                     Kind::NotFound,
@@ -154,9 +129,112 @@ impl Store for Vault {
             }
         })
     }
+
+    fn set<'a>(
+        &'a self,
+        name: &'a str,
+        value: &'a [u8],
+        _: CallOptions,
+    ) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move {
+            let url = self.url("data", name)?;
+            let fields = Secret::new(value).fields()?;
+            let payload = json!({ "data": fields }).to_string();
+            match self.call(Method::POST, &url, Some(payload)).await? {
+                (status, _) if status.is_success() => Ok(()),
+                (status, _) => Err(unavailable(status)),
+            }
+        })
+    }
+
+    fn delete<'a>(&'a self, name: &'a str, _: CallOptions) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move {
+            let url = self.url("metadata", name)?;
+            match self.call(Method::DELETE, &url, None).await? {
+                (status, _) if status.is_success() || status == StatusCode::NOT_FOUND => Ok(()),
+                (status, _) => Err(unavailable(status)),
+            }
+        })
+    }
+
+    /// Walks the folders from the one `prefix` is in, going only into those that
+    /// could hold a name beginning with `prefix`: one request per folder.
+    fn list<'a>(
+        &'a self,
+        prefix: &'a str,
+        _: CallOptions,
+    ) -> BoxFuture<'a, Result<Vec<String>, Error>> {
+        Box::pin(async move {
+            let folder = &prefix[..prefix.rfind('/').map_or(0, |i| i + 1)];
+            if folder.strip_suffix('/').is_some_and(climbs) {
+                return Ok(Vec::new());
+            }
+            let list = Method::from_bytes(b"LIST").expect("LIST is a method");
+            let (mut names, mut folders) = (Vec::new(), vec![folder.to_owned()]);
+            while let Some(folder) = folders.pop() {
+                let segments = ["metadata"].into_iter().chain(folder.split('/'));
+                let body = match self
+                    .call(list.clone(), &join(&self.mount, segments), None)
+                    .await?
+                {
+                    (StatusCode::OK, body) => body,
+                    (StatusCode::NOT_FOUND, _) => continue,
+                    (status, _) => return Err(unavailable(status)),
+                };
+                let answer: Value = serde_json::from_slice(&body).map_err(|_| not_kv2())?;
+                let keys = answer["data"]["keys"].as_array().ok_or_else(not_kv2)?;
+                for key in keys.iter().filter_map(Value::as_str) {
+                    let path = format!("{folder}{key}");
+                    if !key.ends_with('/') {
+                        names.push(path);
+                    } else if path.starts_with(prefix) || prefix.starts_with(&path) {
+                        folders.push(path);
+                    }
+                }
+            }
+            Ok(names)
+        })
+    }
 }
 
 impl Vault {
+    /// `<address>/v1/<mount>/<under>/<name>`; a name that could climb out of the
+    /// mount is one the store does not accept.
+    fn url(&self, under: &str, name: &str) -> Result<Url, Error> {
+        match climbs(name) {
+            false => Ok(join(
+                &self.mount,
+                [under].into_iter().chain(name.split('/')),
+            )),
+            true => Err(not_found(name)),
+        }
+    }
+
+    /// Sends one request with the token held, and once more after one fresh sign-in
+    /// if the store refuses it; a second refusal is `denied`.
+    async fn call(
+        &self,
+        method: Method,
+        url: &Url,
+        payload: Option<String>,
+    ) -> Result<(StatusCode, Vec<u8>), Error> {
+        let refused = |status| matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN);
+        let first = self.token(None).await?;
+        let answer = self
+            .send(method.clone(), url, Some(&first), payload.clone())
+            .await?;
+        if !refused(answer.0) {
+            return Ok(answer);
+        }
+        let fresh = self.token(Some(&first)).await?;
+        match self.send(method, url, Some(&fresh), payload).await? {
+            (status, _) if refused(status) => {
+                Err(Error::new(Kind::Denied, "the store refused the caller"))
+            }
+            answer => Ok(answer),
+        }
+    }
+
     /// The token to send: the one held, unless it is `stale`, a token the store
     /// refused; else a fresh sign-in.
     async fn token(&self, stale: Option<&str>) -> Result<String, Error> {
@@ -243,10 +321,33 @@ impl Vault {
     }
 }
 
+fn not_found(name: &str) -> Error {
+    Error::new(Kind::NotFound, format!("no secret {name:?}"))
+}
+
+fn unavailable(status: StatusCode) -> Error {
+    Error::new(
+        Kind::Unavailable,
+        format!("the store answered with status {status}"),
+    )
+}
+
+fn not_kv2() -> Error {
+    Error::new(
+        Kind::Unavailable,
+        "the store's answer is not what a key-value store version 2 gives",
+    )
+}
+
+/// Whether `path`, a name or a folder, has an empty or dot part.
+fn climbs(path: &str) -> bool {
+    path.split('/').any(|s| matches!(s, "" | "." | ".."))
+}
+
 /// Whether `path`, a mount, names one place as written: no empty or dot part, and
 /// no `%`, which another client could decode into one, nor a `?` or `#`.
 fn plain(path: &str) -> bool {
-    !path.split('/').any(|s| matches!(s, "" | "." | "..")) && !path.contains(['%', '?', '#'])
+    !climbs(path) && !path.contains(['%', '?', '#'])
 }
 
 /// `base` with `segments` added to its path, each percent-encoded, so that none can

@@ -30,7 +30,7 @@ await store.delete("myapp/old")
 names = await store.list("myapp/")  # every name that begins with "myapp/", sorted
 ```
 
-A provider answers `unsupported` to a call it does not do: for now, `vault` and `aws-secrets-manager` only read.
+A provider answers `unsupported` to a call it does not do: for now, `aws-secrets-manager` only reads.
 
 Each provider is its own module: `kleidouchos.vault` (the `vault` extra), `kleidouchos.aws_secrets_manager` (the `aws` extra), `kleidouchos.file` and `kleidouchos.memory`. Async, on asyncio: a synchronous caller runs a read with `asyncio.run`. Python 3.12 and newer, typed.
 

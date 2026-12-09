@@ -48,6 +48,7 @@ var (
 	reviewer    *httptest.Server
 	skipDocker  = os.Getenv("KLEIDOUCHOS_NO_DOCKER") != ""
 	jwtForLogin = fakeJWT()
+	mounts      = []string{"secret", "kv"}
 )
 
 func TestMain(m *testing.M) {
@@ -125,13 +126,41 @@ func (d *dev) start(t *testing.T, which string) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	d.must(t, "POST", "sys/mounts/kv", map[string]any{"type": "kv", "options": map[string]string{"version": "2"}})
-	d.must(t, "PUT", "sys/policies/acl/kv-read", map[string]string{"policy": `path "secret/data/*" { capabilities = ["read"] }
-path "kv/data/*" { capabilities = ["read"] }`})
+	policy := ""
+	for _, m := range mounts {
+		policy += fmt.Sprintf(`path "%[1]s/data/*" { capabilities = ["create", "update", "read"] }
+path "%[1]s/metadata/*" { capabilities = ["delete", "list"] }
+path "%[1]s/metadata" { capabilities = ["delete", "list"] }
+`, m)
+	}
+	d.must(t, "PUT", "sys/policies/acl/myapp", map[string]string{"policy": policy})
 	d.must(t, "POST", "sys/auth/kubernetes", map[string]string{"type": "kubernetes"})
 	d.must(t, "POST", "auth/kubernetes/config", map[string]any{"kubernetes_host": reviewer.URL, "token_reviewer_jwt": "x", "disable_local_ca_jwt": true, "kubernetes_ca_cert": caPEM(), "disable_iss_validation": true}) // OpenBao wants a CA even though the review is plain http
 	role := map[string]any{"bound_service_account_names": "myapp", "bound_service_account_namespaces": "default", "ttl": "1h"}
-	d.must(t, "POST", "auth/kubernetes/role/myapp", merged(role, "policies", "kv-read"))
+	d.must(t, "POST", "auth/kubernetes/role/myapp", merged(role, "policies", "myapp"))
 	d.must(t, "POST", "auth/kubernetes/role/myapp-denied", role) // signs in, but may read nothing
+}
+
+// empty deletes, as root, every name in folder, "" or ending in "/", of mount.
+// The store's names are escaped, so a "?", "#" or "%" in one stays in the path.
+func (d *dev) empty(t testing.TB, mount, folder string) {
+	t.Helper()
+	escaped := func(p string) string { return (&url.URL{Path: p}).EscapedPath() }
+	s, b, err := d.api("LIST", mount+"/metadata/"+escaped(folder), nil)
+	if err == nil && s == http.StatusNotFound {
+		return
+	}
+	var r struct{ Data struct{ Keys []string } }
+	if err != nil || s >= 300 || json.Unmarshal(b, &r) != nil {
+		t.Fatalf("LIST %s/metadata/%s: %d %v %s", mount, folder, s, err, b)
+	}
+	for _, k := range r.Data.Keys {
+		if strings.HasSuffix(k, "/") {
+			d.empty(t, mount, folder+k)
+		} else {
+			d.must(t, "DELETE", mount+"/metadata/"+escaped(folder+k), nil)
+		}
+	}
 }
 
 func merged(m map[string]any, k string, v any) map[string]any {
@@ -149,7 +178,6 @@ type vaultFixture struct {
 	mount     string
 	address   string
 	tokenFile string
-	seeded    []string
 	base      int32
 }
 
@@ -162,16 +190,14 @@ func newVaultFixture(which string) conformance.NewFixture {
 			f.mount = strings.Trim(m, "/") // as the provider does
 		}
 		f.tokenFile = filepath.Join(t.TempDir(), "token")
+		for _, m := range mounts { // so a list sees only the case's own names
+			d.empty(t, m, "")
+		}
 		for n, v := range c.Seed {
 			if err := f.Set(n, v); err != nil {
 				return nil, err
 			}
 		}
-		t.Cleanup(func() {
-			for _, n := range f.seeded {
-				d.api("DELETE", f.mount+"/metadata/"+n, nil)
-			}
-		})
 		f.address = d.addr
 		switch c.Store {
 		case "down":
@@ -185,7 +211,7 @@ func newVaultFixture(which string) conformance.NewFixture {
 				case faulty == "hangs":
 					io.Copy(io.Discard, r.Body) // the server notices a closed connection only after the body is read
 					<-r.Context().Done()
-				case faulty == "errors" && strings.Contains(r.URL.Path, "/data/"):
+				case faulty == "errors" && strings.HasPrefix(r.URL.Path, "/v1/"+f.mount+"/"): // not the sign-in
 					http.Error(w, `{"errors":["internal error SENTINEL-value"]}`, http.StatusInternalServerError)
 				default:
 					p.ServeHTTP(w, r)
@@ -231,7 +257,6 @@ func (f *vaultFixture) Set(name string, v []byte) error {
 	if err != nil || s >= 300 {
 		return fmt.Errorf("seed %s: %d %v %s", name, s, err, b)
 	}
-	f.seeded = append(f.seeded, name)
 	return nil
 }
 

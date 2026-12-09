@@ -94,6 +94,32 @@ def test_a_401_on_a_read_is_taken_as_a_403(tmp_path: Path) -> None:
     assert reads == 2
 
 
+def test_list_visits_only_the_folders_that_could_hold_the_prefix(
+    tmp_path: Path,
+) -> None:
+    keys = {"a/": ["b/", "bc/", "c/", "x"], "a/b/": ["../", "d"], "a/bc/": ["e"]}
+    listed = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if answer := signed_in(request):
+            return answer
+        folder = request.url.path.removeprefix("/v1/secret/metadata/")
+        listed.append(folder)
+        return httpx.Response(200, json={"data": {"keys": keys[folder]}})
+
+    store = kleidouchos.open(config(tmp_path, handler))
+    assert asyncio.run(store.list("a/b")) == ["a/b/d", "a/bc/e"]
+    # Not a/c/, which cannot hold a/b, nor a/b/../, which would climb out of the folder.
+    assert sorted(listed) == ["a/", "a/b/", "a/bc/"]
+
+
+def test_a_404_on_delete_is_not_an_error(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return signed_in(request) or httpx.Response(404)
+
+    asyncio.run(kleidouchos.open(config(tmp_path, handler)).delete("myapp/db"))
+
+
 def test_a_read_cancelled_mid_sign_in_leaves_the_next_reads_working(
     tmp_path: Path,
 ) -> None:

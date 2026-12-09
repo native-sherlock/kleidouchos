@@ -113,6 +113,383 @@
         { "get": "./myapp/db", "expect": { "error": "not_found" } },
         { "get": "myapp/db/", "expect": { "error": "not_found" } }
       ]
+    },
+    {
+      "name": "vault set with a value that is not a JSON object of strings is invalid_value",
+      "providers": [
+        "vault",
+        "openbao"
+      ],
+      "covers": [
+        "vault:set",
+        "set:fields",
+        "error:invalid_value",
+        "no-secret-in-errors"
+      ],
+      "steps": [
+        {
+          "set": "myapp/db",
+          "value": "SENTINEL-value",
+          "expect": {
+            "error": "invalid_value"
+          }
+        },
+        {
+          "set": "myapp/db",
+          "value": {
+            "base64": "//4A"
+          },
+          "expect": {
+            "error": "invalid_value"
+          }
+        },
+        {
+          "set": "myapp/db",
+          "value": "{\"port\":5432,\"password\":\"SENTINEL-value\"}",
+          "expect": {
+            "error": "invalid_value"
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "set": "myapp/db",
+          "value": "{\"password\":\"SENTINEL-value\"}",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "fields": {
+              "password": "SENTINEL-value"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "vault set and delete refuse a name get refuses, as not_found",
+      "providers": [
+        "vault",
+        "openbao"
+      ],
+      "covers": [
+        "vault:name-segments",
+        "error:not_found"
+      ],
+      "seed": {
+        "other": "{\"username\":\"other\"}"
+      },
+      "steps": [
+        {
+          "set": "myapp/../other",
+          "value": {
+            "fields": {
+              "username": "changed"
+            }
+          },
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "set": "myapp//db",
+          "value": {
+            "fields": {
+              "v": "x"
+            }
+          },
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "delete": "myapp/../other",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "delete": "./other",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "get": "other",
+          "expect": {
+            "fields": {
+              "username": "other"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "vault writes, deletes and lists in a mount other than secret",
+      "providers": [
+        "vault",
+        "openbao"
+      ],
+      "covers": [
+        "vault:mount",
+        "vault:set",
+        "vault:delete",
+        "vault:list"
+      ],
+      "config": {
+        "mount": "kv"
+      },
+      "steps": [
+        {
+          "set": "myapp/db",
+          "value": {
+            "fields": {
+              "username": "app"
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "fields": {
+              "username": "app"
+            }
+          }
+        },
+        {
+          "list": "",
+          "expect": {
+            "names": [
+              "myapp/db"
+            ]
+          }
+        },
+        {
+          "delete": "myapp/db",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "list": "",
+          "expect": {
+            "names": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "a refused token leads to one fresh sign-in for set, delete and list too",
+      "providers": [
+        "vault",
+        "openbao"
+      ],
+      "covers": [
+        "vault:one-fresh-sign-in"
+      ],
+      "config": {
+        "auth": {
+          "method": "kubernetes"
+        }
+      },
+      "seed": {
+        "myapp/db": "{\"username\":\"app\"}"
+      },
+      "steps": [
+        {
+          "get": "myapp/db",
+          "expect": {
+            "fields": {
+              "username": "app"
+            },
+            "signins": 1
+          }
+        },
+        {
+          "revoke_token": true
+        },
+        {
+          "set": "myapp/db",
+          "value": {
+            "fields": {
+              "username": "two"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "signins": 2
+          }
+        },
+        {
+          "revoke_token": true
+        },
+        {
+          "list": "",
+          "expect": {
+            "names": [
+              "myapp/db"
+            ],
+            "signins": 3
+          }
+        },
+        {
+          "revoke_token": true
+        },
+        {
+          "delete": "myapp/db",
+          "expect": {
+            "ok": true,
+            "signins": 4
+          }
+        }
+      ]
+    },
+    {
+      "name": "vault list gives an empty list for a prefix whose folder has an empty or dot part",
+      "providers": [
+        "vault",
+        "openbao"
+      ],
+      "covers": [
+        "vault:list",
+        "list:prefix"
+      ],
+      "seed": {
+        "myapp/db": "{\"v\":\"SENTINEL-value\"}"
+      },
+      "steps": [
+        {
+          "list": "../",
+          "expect": {
+            "names": []
+          }
+        },
+        {
+          "list": "myapp//",
+          "expect": {
+            "names": []
+          }
+        },
+        {
+          "list": "./myapp/",
+          "expect": {
+            "names": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "vault keeps ?, # and % in a name as part of it",
+      "providers": [
+        "vault",
+        "openbao"
+      ],
+      "covers": [
+        "vault:set",
+        "vault:list",
+        "vault:name-encoding"
+      ],
+      "seed": {
+        "other": "{\"username\":\"other\"}"
+      },
+      "steps": [
+        {
+          "set": "myapp/db?x=1",
+          "value": {
+            "fields": {
+              "v": "SENTINEL-value"
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "get": "myapp/db?x=1",
+          "expect": {
+            "fields": {
+              "v": "SENTINEL-value"
+            }
+          }
+        },
+        {
+          "set": "h#x",
+          "value": {
+            "fields": {
+              "v": "SENTINEL-value"
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "set": "%2e%2e/other",
+          "value": {
+            "fields": {
+              "username": "changed"
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "other",
+          "expect": {
+            "fields": {
+              "username": "other"
+            }
+          }
+        },
+        {
+          "list": "",
+          "expect": {
+            "names": [
+              "%2e%2e/other",
+              "h#x",
+              "myapp/db?x=1",
+              "other"
+            ]
+          }
+        },
+        {
+          "list": "%2e%2e/",
+          "expect": {
+            "names": [
+              "%2e%2e/other"
+            ]
+          }
+        },
+        {
+          "delete": "myapp/db?x=1",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "myapp/db?x=1",
+          "expect": {
+            "error": "not_found"
+          }
+        }
+      ]
     }
   ]
 }
