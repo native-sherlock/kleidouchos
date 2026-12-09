@@ -1,7 +1,8 @@
 #!/bin/sh
 # Rust: format, lint and tests, with every feature on. The vault and openbao
 # cases start their own containers; AWS Emulator is started by aws-emulator and
-# reached through the SDK's own settings.
+# reached through the SDK's own settings. Then the tests again on the oldest
+# Rust that rust-version names, in Docker.
 set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
 . "$here/scripts/aws-emulator"
@@ -12,3 +13,25 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo clippy --locked --all-targets --no-default-features --features aws-secrets-manager -- -D warnings
 cargo clippy --locked --all-targets --no-default-features --features vault -- -D warnings
 cargo test --all-features --locked
+
+# The floor gets a lockfile of its own, resolved by its toolchain to the newest
+# versions it supports (fallback, overriding .cargo/config.toml): what a user on
+# it gets. The tests start containers and reach the stores on 127.0.0.1, so the
+# container has the host's network, the Docker socket and a docker CLI (the
+# static one of the image docker:cli, which runs on any Linux, unlike the
+# host's), and the emulator's settings with their files at the same paths. The
+# registry and target are volumes, so a second run is quick.
+floor=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+docker run --rm -v kleidouchos-docker-cli:/out --entrypoint cp docker:cli /usr/local/bin/docker /out/
+docker run --rm --network host \
+	-v /var/run/docker.sock:/var/run/docker.sock -v kleidouchos-docker-cli:/opt/docker-cli:ro \
+	-v "$here:/src:ro" -v "$aws_files:$aws_files:ro" \
+	-v kleidouchos-rust-registry:/usr/local/cargo/registry -v kleidouchos-rust-target:/target \
+	-e AWS_ENDPOINT_URL -e AWS_REGION -e AWS_EC2_METADATA_DISABLED \
+	-e AWS_SHARED_CREDENTIALS_FILE -e AWS_CA_BUNDLE \
+	-e CARGO_TARGET_DIR=/target -e CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback \
+	"rust:$floor" sh -euc '
+		mkdir /work
+		tar -C /src --exclude=rust/target --exclude=rust/Cargo.lock -c rust conformance | tar -C /work -x
+		export PATH="/opt/docker-cli:$PATH"
+		cd /work/rust && cargo test --all-features'

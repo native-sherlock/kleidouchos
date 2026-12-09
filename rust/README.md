@@ -25,6 +25,6 @@ async fn main() -> Result<(), kleidouchos::Error> {
 }
 ```
 
-`file` and `memory` are always in; `vault` (also accepted as `openbao`) and `aws-secrets-manager` are features, off by default. Async, on tokio; Rust 1.100 and newer. Both features reach their store over rustls with aws-lc-rs, which needs a C compiler to build.
+`file` and `memory` are always in; `vault` (also accepted as `openbao`) and `aws-secrets-manager` are features, off by default. Async, on tokio; Rust 1.88 and newer. Both features reach their store over rustls with aws-lc-rs, which needs a C compiler to build.
 
 The specification, the other languages and the licence (MIT) are at <https://github.com/native-sherlock/kleidouchos>.

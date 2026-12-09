@@ -41,7 +41,7 @@ cargo add kleidouchos --features vault   # features: vault, aws-secrets-manager
 uv add 'kleidouchos[vault]'              # or: pip install; extras: vault, aws
 ```
 
-TypeScript is ESM only, on Node 22 and newer and on Bun 1.4 and newer. Go is 1.26 and newer. Rust is 1.100 and newer, on tokio; its two features need a C compiler to build (rustls with aws-lc-rs). Python is 3.12 and newer, on asyncio.
+TypeScript is ESM only, on Node 22 and newer and on Bun 1.4 and newer. Go is 1.26 and newer. Rust is 1.88 and newer, on tokio; its two features need a C compiler to build (rustls with aws-lc-rs). Python is 3.12 and newer, on asyncio.
 
 ## Quick start
 

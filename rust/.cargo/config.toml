@@ -1,0 +1,5 @@
+# Keep Cargo.lock at the newest versions: by default, resolving here would fall
+# back to the versions rust-version allows. scripts/test-rust tests that floor
+# on a lockfile of its own.
+[resolver]
+incompatible-rust-versions = "allow"

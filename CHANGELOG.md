@@ -7,6 +7,7 @@ Every language is released at the same version, and one version means the same b
 ### Changed
 
 - **Python:** needs Python 3.12 or newer, down from 3.15, so it installs on the Python of Ubuntu 24.04 and RHEL 10. Every test runs on 3.12 as well as the newest.
+- **Rust:** needs Rust 1.88 or newer, down from 1.100. The minimum versions of the AWS SDK crates the feature `aws-secrets-manager` uses go down with it; a project on a newer Rust still gets their newest versions. Every test runs on 1.88 as well as the newest, against the dependency versions a 1.88 project resolves.
 
 ### Fixed
 
