@@ -7,13 +7,14 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { test } from "node:test";
 import "../src/file.ts";
 import { KleidouchosError, open } from "../src/index.ts";
@@ -31,7 +32,10 @@ conformance("file", async (c) => {
   ) => {
     for (const [k, v] of Object.entries(values)) {
       await mkdir(dirname(join(base, k)), { recursive: true });
-      await writeFile(join(base, k), bytesOf(v));
+      // A new file renamed into place, as an operator or Kubernetes does, so a watch never reads it half-written.
+      const temp = join(dirname(join(base, k)), `..operator-${basename(k)}`);
+      await writeFile(temp, bytesOf(v));
+      await rename(temp, join(base, k));
       for (
         let d = dirname(join(base, k));
         d.startsWith(dir + sep);

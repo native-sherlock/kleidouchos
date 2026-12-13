@@ -88,7 +88,11 @@ def file_fixture(case: Case, tmp: Path) -> tuple[dict[str, Any], Setter]:
     def put(base: Path, values: dict[str, Value]) -> None:
         for name, value in values.items():
             (base / name).parent.mkdir(parents=True, exist_ok=True)
-            (base / name).write_bytes(as_bytes(value))
+            # A new file renamed into place, as an operator or Kubernetes does, so a watch
+            # never reads it half-written.
+            temp = (base / name).with_name("..operator-" + (base / name).name)
+            temp.write_bytes(as_bytes(value))
+            temp.replace(base / name)
 
     put(root, case.get("seed", {}))
     put(tmp, case.get("outside", {}))

@@ -50,7 +50,7 @@ Each of the three stops the way `get` does: when the caller cancels it, and afte
 
 `watch(store, name, options)` follows a secret's value. It reads the secret at once, then again every `options.interval`: 60 seconds by default, and zero or less means the default. Every read is `fresh`, so no cache hides a change. The next read starts `interval` after the last one ended, so one watch never has two reads at once.
 
-It gives the current value first, then each value that differs from the last one it gave: other bytes, or, on Vault and OpenBao, other fields. A write of the same value is not a change. A secret the store does not hold is given as `not_found`, once, since a deletion is a change; a value given after it is a change again.
+It gives the current value first, then each value that differs from the last one it gave: other bytes, or, on Vault and OpenBao, other fields. A write of the same value is not a change. On `file`, a file rewritten in place can be read half-written, and given as a change; a new file renamed into place, as `set` and Kubernetes write, is never read half-written. A secret the store does not hold is given as `not_found`, once, since a deletion is a change; a value given after it is a change again.
 
 A read that is `unavailable`, or that stops at its 10-second limit, gives nothing, and the next interval reads again. Any other error is the watch's last event: it ends. A watch runs until its caller stops it, and stopping ends it without an error.
 

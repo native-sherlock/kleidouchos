@@ -138,7 +138,12 @@ impl Fixture {
 
 fn write(path: &Path, value: &[u8]) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, value).unwrap();
+    // A new file renamed into place, as an operator or Kubernetes does, so a watch
+    // never reads it half-written.
+    let name = path.file_name().unwrap().to_string_lossy();
+    let temp = path.with_file_name(format!("..operator-{name}"));
+    fs::write(&temp, value).unwrap();
+    fs::rename(&temp, path).unwrap();
 }
 
 /// Sets the mode of `dir` and of every folder in it, following no symlink.

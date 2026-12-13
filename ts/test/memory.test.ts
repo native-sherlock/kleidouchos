@@ -70,6 +70,20 @@ test("memory's previous: a change to the map records none, and a set that replac
 
 const utf8 = (s: string) => new TextEncoder().encode(s);
 
+// A read that hangs as a request does: it keeps the process alive until its signal aborts.
+const hang = (signal: AbortSignal) =>
+  new Promise<Secret>((_, reject) => {
+    const open = setInterval(() => {}, 1_000);
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearInterval(open);
+        reject(signal.reason);
+      },
+      { once: true },
+    );
+  });
+
 test("watch reads again after an unavailable read, and gives the value then", async () => {
   let reads = 0;
   const store = {
@@ -89,10 +103,8 @@ test("watch reads again after an unavailable read, and gives the value then", as
 test("watch reads again after a read that stopped at its limit", async () => {
   let reads = 0;
   register("hangs-once", () => ({
-    get: () =>
-      ++reads === 1
-        ? new Promise<Secret>(() => {})
-        : Promise.resolve(new Secret(utf8("x"))),
+    get: (_: string, { signal }: { signal: AbortSignal }) =>
+      ++reads === 1 ? hang(signal) : Promise.resolve(new Secret(utf8("x"))),
   }));
   const store = open({ provider: "hangs-once" });
   // The 10-second limit, shortened: the read stops the way it does at the limit.
@@ -140,7 +152,9 @@ test("watch's interval of zero or less is the default, 60 seconds, and a stop cu
 });
 
 test("stopping a watch while it reads ends it without an error", async () => {
-  register("hangs", () => ({ get: () => new Promise<Secret>(() => {}) }));
+  register("hangs", () => ({
+    get: (_: string, { signal }: { signal: AbortSignal }) => hang(signal),
+  }));
   const stop = new AbortController();
   const events = watch(open({ provider: "hangs" }), "a", {
     signal: stop.signal,
