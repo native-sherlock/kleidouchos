@@ -3,7 +3,11 @@ title: Quick start
 description: Read a field from Vault using Kubernetes authentication in each supported language.
 ---
 
-import { TabItem, Tabs } from "@astrojs/starlight/components";
+import { Code, TabItem, Tabs } from "@astrojs/starlight/components";
+import goQuickStart from "../../../../snippets/go/quick-start.go?raw";
+import pythonQuickStart from "../../../../snippets/python/quick_start.py?raw";
+import rustQuickStart from "../../../../snippets/rust/quick-start.rs?raw";
+import tsQuickStart from "../../../../snippets/ts/quick-start.ts?raw";
 
 # Quick start
 
@@ -12,70 +16,22 @@ This example reads the `myapp/db` secret from Vault. The application signs in wi
 <Tabs syncKey="lang">
   <TabItem label="TypeScript">
 
-```ts
-import { open } from "kleidouchos";
-import "kleidouchos/vault";
-
-const store = open({
-  provider: "vault",
-  address: "https://vault.example:8200",
-  auth: { method: "kubernetes", role: "myapp", tokenFile: "/var/run/secrets/vault/token" },
-});
-
-const { username, password } = (await store.get("myapp/db")).fields();
-```
+<Code code={tsQuickStart} lang="ts" />
 
   </TabItem>
   <TabItem label="Go">
 
-```go
-import (
-	"context"
-
-	kleidouchos "github.com/native-sherlock/kleidouchos/go"
-	_ "github.com/native-sherlock/kleidouchos/go/vault"
-)
-
-store, err := kleidouchos.Open(ctx, kleidouchos.Config{
-	"provider": "vault",
-	"address":  "https://vault.example:8200",
-	"auth": map[string]any{
-		"method": "kubernetes", "role": "myapp", "tokenFile": "/var/run/secrets/vault/token",
-	},
-})
-secret, err := store.Get(ctx, "myapp/db", nil)
-fields, err := secret.Fields() // map[string]string
-```
+<Code code={goQuickStart} lang="go" />
 
   </TabItem>
   <TabItem label="Rust">
 
-```rust
-use kleidouchos::{open, Config, GetOptions};
-use serde_json::json;
-
-let store = open(Config::new(json!({
-    "provider": "vault",
-    "address": "https://vault.example:8200",
-    "auth": { "method": "kubernetes", "role": "myapp", "tokenFile": "/var/run/secrets/vault/token" },
-})))?;
-let fields = store.get("myapp/db", GetOptions::default()).await?.fields()?;
-```
+<Code code={rustQuickStart} lang="rust" />
 
   </TabItem>
   <TabItem label="Python">
 
-```python
-import kleidouchos
-import kleidouchos.vault
-
-store = kleidouchos.open({
-    "provider": "vault",
-    "address": "https://vault.example:8200",
-    "auth": {"method": "kubernetes", "role": "myapp", "tokenFile": "/var/run/secrets/vault/token"},
-})
-fields = (await store.get("myapp/db")).fields()
-```
+<Code code={pythonQuickStart} lang="python" />
 
   </TabItem>
 </Tabs>

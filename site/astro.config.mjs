@@ -1,5 +1,6 @@
 import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
+import starlightLinksValidator from "starlight-links-validator";
 import starlightLlmsTxt from "starlight-llms-txt";
 import starlightThemeFlexoki from "starlight-theme-flexoki";
 
@@ -131,6 +132,7 @@ export default defineConfig({
             "Markdown copies of every page are available at the page URL with a .md suffix.",
           optionalLinks: documentationLinks,
         }),
+        starlightLinksValidator(),
       ],
       components: {
         Head: "./src/components/Head.astro",

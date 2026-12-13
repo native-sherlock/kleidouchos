@@ -1,0 +1,9 @@
+[package]
+name = "kleidouchos-docs-sample"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+kleidouchos = { path = "../../../rust", features = ["vault"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt"] }

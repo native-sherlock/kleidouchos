@@ -1,0 +1,10 @@
+{
+  "extends": "./../ts/tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "kleidouchos": ["../ts/src/index.ts"],
+      "kleidouchos/*": ["../ts/src/*.ts"]
+    }
+  },
+  "include": ["snippets/ts/**/*.ts"]
+}

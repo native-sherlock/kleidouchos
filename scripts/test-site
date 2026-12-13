@@ -1,0 +1,17 @@
+#!/bin/sh
+# Checks the documentation samples, then builds the site and validates internal links.
+set -eu
+here="$(cd "$(dirname "$0")/.." && pwd)"
+
+cd "$here"
+bun x tsc -p site/tsconfig.samples.json --noEmit
+
+cd "$here/site/snippets/go"
+go vet ./...
+
+cargo check --manifest-path "$here/site/snippets/rust/Cargo.toml"
+
+MYPYPATH="$here/python/src" uv run --directory "$here/python" --all-extras mypy "$here/site/snippets/python/quick_start.py"
+
+cd "$here/site"
+bun run build
