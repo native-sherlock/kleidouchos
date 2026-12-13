@@ -4,11 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
-    "dev:rapide": "astro dev --config astro.config.rapide.mjs",
     "build": "astro build",
-    "build:rapide": "astro build --config astro.config.rapide.mjs",
     "preview": "astro preview",
-    "preview:rapide": "astro preview --config astro.config.rapide.mjs",
     "check": "astro check",
     "lint": "biome check .",
     "format": "biome format --write ."
