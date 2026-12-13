@@ -2,6 +2,12 @@
 
 Every language is released at the same version, and one version means the same behaviour everywhere: the [specification](docs/specification.md) at that version, checked by the [conformance cases](conformance/). Below 1.0, a minor version can change behaviour; a patch version only fixes it.
 
+## 0.5.0 (unreleased)
+
+### Added
+
+- **Documentation:** a task-focused usage guide is available at the project's GitHub Pages site, with Markdown copies for AI readers.
+
 ## 0.4.1 (2026-12-13)
 
 ### Fixed

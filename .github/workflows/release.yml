@@ -91,3 +91,8 @@ jobs:
               "https://proxy.golang.org/github.com/native-sherlock/kleidouchos/$m/@v/$GITHUB_REF_NAME.info"
             echo
           done
+
+  docs:
+    needs: github
+    permissions: { contents: read, pages: write, id-token: write }
+    uses: ./.github/workflows/docs.yml

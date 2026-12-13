@@ -4,7 +4,7 @@ How to work on this repository. What kleidouchos does is in `README.md`, and the
 
 ## What goes here
 
-The code, its tests, the conformance cases, the README, the changelog, the specification in `docs/` and the logo in `assets/logo/`. Nothing else: no plans, notes or decisions, and no name of a user of the library. The repository may be published.
+The code, its tests, the conformance cases, the README, the changelog, the specification in `docs/`, the usage site in `site/` and the logo in `assets/logo/`. Nothing else: no plans, notes or decisions, and no name of a user of the library. The repository may be published.
 
 ## Before changing the code
 
@@ -16,7 +16,7 @@ Read `docs/specification.md`. A change that does not fit it starts with a change
 - **Defects.** Reproduce the bug, find the first point where behavior diverges, and capture it in a regression test before fixing it.
 - **The conformance cases** in `conformance/` are data, run by every language. A rule of the specification that a test can check has a case there, not a test in one language only.
 - **Stores.** Vault and OpenBao run in Docker, and the `vault` provider's cases run against both. AWS Secrets Manager is AWS Emulator, always with its telemetry off (`--telemetry off`), on `https://127.0.0.1:<port>`, reached through the SDK's own settings (`AWS_ENDPOINT_URL`, its credentials file and its certificate), started by `scripts/aws-emulator`, which each language's test script sources; no real AWS credentials are ever in that environment.
-- **Before committing**, run `scripts/test-all`: every language, TypeScript on Bun and on Node, every provider against its store. Verify by running things, not by reading them. GitHub Actions does not run on pushes or pull requests, only in a release (and by hand), so this local run is the check.
+- **Before committing**, run `scripts/test-all`: every language, every provider against its store, and the documentation samples and site. Verify by running things, not by reading them. GitHub Actions does not run on pushes or pull requests, only in a release (and by hand), so this local run is the check.
 - No test, fixture or log holds anything that looks like a real secret or token.
 
 ## Commits
