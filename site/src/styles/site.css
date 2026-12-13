@@ -1,0 +1,5 @@
+@import "@fontsource-variable/space-grotesk";
+
+:where(h1, h2, h3, h4, h5, h6, .site-title) {
+  font-family: "Space Grotesk Variable", sans-serif;
+}

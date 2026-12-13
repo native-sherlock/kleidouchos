@@ -4,15 +4,21 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
+    "dev:rapide": "astro dev --config astro.config.rapide.mjs",
     "build": "astro build",
+    "build:rapide": "astro build --config astro.config.rapide.mjs",
     "preview": "astro preview",
+    "preview:rapide": "astro preview --config astro.config.rapide.mjs",
     "check": "astro check",
     "lint": "biome check .",
     "format": "biome format --write ."
   },
   "dependencies": {
     "@astrojs/starlight": "0.43.3",
-    "astro": "7.2.10"
+    "@fontsource-variable/space-grotesk": "5.3.1",
+    "astro": "7.2.10",
+    "starlight-theme-flexoki": "0.3.0",
+    "starlight-theme-rapide": "0.7.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10"

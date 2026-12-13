@@ -1,5 +1,6 @@
 import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
+import starlightThemeFlexoki from "starlight-theme-flexoki";
 
 export default defineConfig({
   site: "https://native-sherlock.github.io",
@@ -12,6 +13,8 @@ export default defineConfig({
         dark: "./src/assets/kleidouchos-on-dark.svg",
       },
       favicon: "./src/assets/mark-on-light.svg",
+      customCss: ["./src/styles/site.css"],
+      plugins: [starlightThemeFlexoki({ accentColor: "orange" })],
       social: [
         {
           icon: "github",
