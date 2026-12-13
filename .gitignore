@@ -1,5 +1,8 @@
 node_modules/
 dist/
+site/dist/
+site/.astro/
+site/node_modules/
 *.log
 target/
 .venv/

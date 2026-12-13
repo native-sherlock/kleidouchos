@@ -1,0 +1,5 @@
+{
+  "files": { "includes": ["**", "!dist", "!.astro"] },
+  "formatter": { "indentStyle": "space" },
+  "linter": { "enabled": true }
+}
