@@ -1,0 +1,15 @@
+---
+// biome-ignore lint/correctness/noUnusedVariables: Astro consumes these values in the template.
+const { head, entry } = Astro.locals.starlightRoute;
+const basePath = Astro.url.pathname.split("/").filter(Boolean)[0] ?? "";
+const pagePath = entry.id === "index" ? "index" : entry.id;
+// biome-ignore lint/correctness/noUnusedVariables: Astro consumes this value in the template.
+const markdownHref = new URL(`/${basePath}/${pagePath}.md`, Astro.url.origin)
+  .href;
+// biome-ignore lint/correctness/noUnusedVariables: Astro consumes this value in the template.
+const llmsHref = new URL(`/${basePath}/llms.txt`, Astro.url.origin).href;
+---
+
+{head.map(({ tag: Tag, attrs, content }) => <Tag {...attrs} set:html={content} />)}
+<link rel="alternate" type="text/markdown" href={markdownHref} />
+<link rel="describedby" href={llmsHref} />

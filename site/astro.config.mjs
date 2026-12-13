@@ -1,6 +1,70 @@
 import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
+import starlightLlmsTxt from "starlight-llms-txt";
 import starlightThemeFlexoki from "starlight-theme-flexoki";
+
+const siteUrl = "https://native-sherlock.github.io/kleidouchos";
+const documentationLinks = [
+  ["Overview", "index", "The kleidouchos usage guide."],
+  [
+    "Install",
+    "start/install",
+    "Runtime requirements and installation commands.",
+  ],
+  [
+    "Quick start",
+    "start/quick-start",
+    "Read a Vault secret with Kubernetes authentication.",
+  ],
+  ["Reading", "guides/reading", "Read current and previous secret values."],
+  [
+    "Writing, deleting and listing",
+    "guides/writing",
+    "Write, delete and list secret names.",
+  ],
+  [
+    "Rotation",
+    "guides/rotation",
+    "Hand over a secret with current and previous values.",
+  ],
+  ["Watching", "guides/watching", "Poll a secret for changed values."],
+  [
+    "Caching",
+    "guides/caching",
+    "Use an optional cache without hiding updates.",
+  ],
+  ["Errors", "guides/errors", "Identify errors by their seven kinds."],
+  [
+    "Configuration",
+    "guides/configuration",
+    "Configure providers as plain data.",
+  ],
+  [
+    "Testing with memory",
+    "guides/testing",
+    "Use the memory provider in application tests.",
+  ],
+  ["Vault and OpenBao", "providers/vault", "Configure the Vault provider."],
+  [
+    "AWS Secrets Manager",
+    "providers/aws",
+    "Configure the AWS Secrets Manager provider.",
+  ],
+  ["File", "providers/file", "Store one secret per file."],
+  ["Memory", "providers/memory", "Use the process-local memory provider."],
+  ["Custom providers", "providers/custom", "Register a provider of your own."],
+  [
+    "Specification",
+    "reference/specification",
+    "The normative shared specification.",
+  ],
+  ["API references", "reference/api", "Generated API documentation links."],
+  ["Changelog", "reference/changelog", "Changes in each released version."],
+].map(([label, path, description]) => ({
+  label,
+  url: `${siteUrl}/${path === "index" ? "index" : path}.md`,
+  description,
+}));
 
 export default defineConfig({
   site: "https://native-sherlock.github.io",
@@ -58,7 +122,20 @@ export default defineConfig({
       },
       favicon: "./src/assets/mark-on-light.svg",
       customCss: ["./src/styles/site.css"],
-      plugins: [starlightThemeFlexoki({ accentColor: "orange" })],
+      plugins: [
+        starlightThemeFlexoki({ accentColor: "orange" }),
+        starlightLlmsTxt({
+          description:
+            "Task-focused documentation for the kleidouchos secret store interface.",
+          details:
+            "Markdown copies of every page are available at the page URL with a .md suffix.",
+          optionalLinks: documentationLinks,
+        }),
+      ],
+      components: {
+        Head: "./src/components/Head.astro",
+        PageTitle: "./src/components/PageTitle.astro",
+      },
       social: [
         {
           icon: "github",
