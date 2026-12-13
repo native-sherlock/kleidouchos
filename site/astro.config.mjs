@@ -8,6 +8,16 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "kleidouchos",
+      sidebar: [
+        {
+          label: "Start",
+          items: [
+            { label: "Overview", link: "/" },
+            { label: "Install", link: "/start/install/" },
+            { label: "Quick start", link: "/start/quick-start/" },
+          ],
+        },
+      ],
       logo: {
         light: "./src/assets/kleidouchos-on-light.svg",
         dark: "./src/assets/kleidouchos-on-dark.svg",

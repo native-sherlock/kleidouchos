@@ -1,0 +1,57 @@
+---
+title: Install kleidouchos
+description: Install kleidouchos and check the runtime requirements for each language.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
+# Install kleidouchos
+
+Install the package for the language your application uses. Provider integrations are separate where the language supports optional dependencies.
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```sh
+bun add kleidouchos
+# or: npm install kleidouchos
+```
+
+TypeScript is ESM only. Use Node 22 or newer, or Bun 1.4 or newer.
+
+  </TabItem>
+  <TabItem label="Go">
+
+```sh
+go get github.com/native-sherlock/kleidouchos/go
+# Only when using AWS Secrets Manager:
+go get github.com/native-sherlock/kleidouchos/go/aws-secrets-manager
+```
+
+Use Go 1.26 or newer. The core module has no provider dependencies.
+
+  </TabItem>
+  <TabItem label="Rust">
+
+```sh
+cargo add kleidouchos --features vault
+# Features: vault, aws-secrets-manager
+```
+
+Use Rust 1.88 or newer and Tokio. The `vault` and `aws-secrets-manager` features need a C compiler to build rustls with `aws-lc-rs`.
+
+  </TabItem>
+  <TabItem label="Python">
+
+```sh
+uv add 'kleidouchos[vault]'
+# or: pip install 'kleidouchos[vault]'
+# Extras: vault, aws
+```
+
+Use Python 3.12 or newer with `asyncio`.
+
+  </TabItem>
+</Tabs>
+
+The provider-specific extras and features are listed on the provider pages. The complete rules are in the [specification](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#providers).

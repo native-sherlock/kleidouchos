@@ -7,4 +7,35 @@ description: One small interface for your secrets, whichever store holds them.
 
 One small interface for your secrets, whichever store holds them.
 
-The usage guide is being built here.
+Your code asks for a secret by name. Plain configuration says which store to ask. Moving from one store to another changes the configuration, not the code.
+
+## Start here
+
+- [Install kleidouchos](/kleidouchos/start/install/), with runtime requirements for TypeScript, Go, Rust and Python.
+- [Quick start](/kleidouchos/start/quick-start/), reading a Vault secret with Kubernetes authentication.
+- [Guides](/kleidouchos/guides/reading/), for reading, writing, rotation, watching, caching, errors, configuration and testing.
+- [Providers](/kleidouchos/providers/vault/), for Vault, OpenBao, AWS Secrets Manager, files, memory and custom providers.
+
+## Install
+
+```sh
+# TypeScript
+bun add kleidouchos
+
+# Go
+go get github.com/native-sherlock/kleidouchos/go
+
+# Rust
+cargo add kleidouchos
+
+# Python
+uv add kleidouchos
+```
+
+The package-specific commands and provider extras are on the [installation page](/kleidouchos/start/install/).
+
+## One interface, several stores
+
+Kleidouchos supports HashiCorp Vault and OpenBao, AWS Secrets Manager, a folder of files and an in-memory store for tests. Each provider is registered separately, so an application installs only the integration it uses.
+
+The [specification](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md) defines the shared behaviour. The [API references](/kleidouchos/reference/api/) link to each language's generated API documentation.
