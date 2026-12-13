@@ -1,0 +1,57 @@
+---
+title: Configuration
+description: Keep provider settings as plain data and change stores without changing application code.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
+# Configuration
+
+Configuration is a JSON object. `provider` picks the provider and the remaining settings belong to it. The object can come from an environment variable, a file or a service response.
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+const store = open(JSON.parse(process.env.SECRET_STORE_CONFIG));
+```
+
+  </TabItem>
+  <TabItem label="Go">
+
+```go
+store, err := kleidouchos.Open(ctx, config)
+```
+
+  </TabItem>
+  <TabItem label="Rust">
+
+```rust
+let store = open(Config::new(config_json))?;
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+store = kleidouchos.open(json.loads(os.environ["SECRET_STORE_CONFIG"]))
+```
+
+  </TabItem>
+</Tabs>
+
+The settings most applications change are:
+
+| Setting | Meaning |
+|---|---|
+| `provider` | The registered provider id. |
+| `address` | The Vault or OpenBao URL. |
+| `mount` | The Vault key-value mount, `secret` by default. |
+| `auth` | Vault authentication, using `kubernetes` or `token`. |
+| `region` | The optional AWS Secrets Manager region. |
+| `dir` | The root directory for the `file` provider. |
+| `values` | The in-memory map for the `memory` provider. |
+
+Code-only settings such as an HTTP client or `fileFor` go in the same object where the language supports them. Rust uses `Config::with`; .NET uses `Config.With`.
+
+Change only the configuration to move between stores. See [Configuration](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#configuration) in the specification.

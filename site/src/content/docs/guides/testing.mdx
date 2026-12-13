@@ -1,0 +1,54 @@
+---
+title: Testing with memory
+description: Use the memory provider for fast application tests without a secret store.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
+# Testing with `memory`
+
+The `memory` provider stores values in a map in the process. Without `values`, it starts empty. It has no network dependency and is suitable for unit tests.
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+import "kleidouchos/memory";
+const store = open({ provider: "memory", values: { "myapp/db": { username: "test", password: "secret" } } });
+```
+
+  </TabItem>
+  <TabItem label="Go">
+
+```go
+import _ "github.com/native-sherlock/kleidouchos/go/memory"
+store, err := kleidouchos.Open(ctx, kleidouchos.Config{
+	"provider": "memory",
+	"values": map[string]any{"myapp/db": map[string]string{"username": "test", "password": "secret"}},
+})
+```
+
+  </TabItem>
+  <TabItem label="Rust">
+
+```rust
+let store = open(Config::new(json!({
+    "provider": "memory",
+    "values": { "myapp/db": { "username": "test", "password": "secret" } },
+})))?;
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+import kleidouchos.memory
+store = kleidouchos.open({"provider": "memory", "values": {"myapp/db": {"username": "test", "password": "secret"}}})
+```
+
+  </TabItem>
+</Tabs>
+
+The provider changes the map live. `set` and `delete` are visible to the caller, and `previous` is the value the last `set` replaced. A value placed in the map before opening has no previous value.
+
+See the [`memory` provider rules](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#providers) in the specification.

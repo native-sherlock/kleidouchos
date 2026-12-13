@@ -1,0 +1,22 @@
+---
+title: Errors
+description: Identify every kleidouchos error by kind instead of matching messages.
+---
+
+# Errors
+
+Every provider reports one of these seven error kinds. Handle the kind, not the message. No error, log line or message contains a secret value or token.
+
+| Kind | When it occurs |
+|---|---|
+| `not_found` | The store has no secret by that name, or the name is not accepted. |
+| `denied` | The store refused the caller after one fresh sign-in. |
+| `unavailable` | The store could not be reached, answered with an error of its own, or had no credentials. |
+| `invalid_value` | `fields()` received a value that is not a UTF-8 JSON object of strings, or `set` received a value the store cannot hold. |
+| `unsupported` | The provider does not implement the call, such as `list` on a `file` store with `fileFor`. |
+| `unknown_provider` | Configuration names a provider that is not registered. |
+| `invalid_config` | Configuration is missing a setting or has a wrong one. |
+
+A cancelled or timed-out call does not have an error kind of its own. It ends with the language's normal cancellation or timeout result.
+
+The exact names and when to use them are defined in the [Errors](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#errors) section of the specification.

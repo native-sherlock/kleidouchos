@@ -1,0 +1,63 @@
+---
+title: Vault and OpenBao
+description: Configure the Vault provider for HashiCorp Vault or OpenBao.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
+# Vault and OpenBao
+
+The `vault` provider speaks the Vault key-value store version 2 API. OpenBao keeps that API, so point `address` at either service. The provider is also accepted as `openbao`.
+
+| Setting | Meaning |
+|---|---|
+| `address` | An `http` or `https` URL with no query or fragment. |
+| `mount` | The key-value mount, `secret` by default. Leading and trailing `/` are dropped. |
+| `auth.method` | `kubernetes` or `token`. |
+| `auth.role` | The Kubernetes role when `auth.method` is `kubernetes`. |
+| `auth.tokenFile` | The file containing the Kubernetes service-account or Vault token. |
+| `auth.path` | The Kubernetes authentication path, `kubernetes` by default. |
+
+Kubernetes authentication signs in with the role and token file. A refused token causes one fresh sign-in. Concurrent reads share that sign-in, while each read keeps its own limit.
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+import "kleidouchos/vault";
+const store = open({ provider: "vault", address: "https://vault.example:8200", mount: "secret", auth: { method: "kubernetes", role: "myapp", tokenFile: "/var/run/secrets/vault/token" } });
+```
+
+  </TabItem>
+  <TabItem label="Go">
+
+```go
+import _ "github.com/native-sherlock/kleidouchos/go/vault"
+store, err := kleidouchos.Open(ctx, kleidouchos.Config{"provider": "vault", "address": "https://vault.example:8200", "auth": map[string]any{"method": "kubernetes", "role": "myapp", "tokenFile": "/var/run/secrets/vault/token"}})
+```
+
+  </TabItem>
+  <TabItem label="Rust">
+
+```rust
+let store = open(Config::new(json!({
+    "provider": "vault",
+    "address": "https://vault.example:8200",
+    "auth": { "method": "kubernetes", "role": "myapp", "tokenFile": "/var/run/secrets/vault/token" },
+})))?;
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+import kleidouchos.vault
+store = kleidouchos.open({"provider": "vault", "address": "https://vault.example:8200", "auth": {"method": "kubernetes", "role": "myapp", "tokenFile": "/var/run/secrets/vault/token"}})
+```
+
+  </TabItem>
+</Tabs>
+
+Vault stores fields. `set` requires a UTF-8 JSON object of strings. `previous` reads the earlier version when one exists. `delete` removes every version.
+
+See [Providers](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#providers) in the specification.

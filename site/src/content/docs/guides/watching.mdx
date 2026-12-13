@@ -1,0 +1,57 @@
+---
+title: Watching for changes
+description: Poll a secret for changed values without hiding updates in a cache.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
+# Watching for changes
+
+`watch` reads a secret immediately, then once per interval. The default interval is 60 seconds. Zero or a negative interval uses the default. Every read is fresh, so a cache cannot hide a change.
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+for await (const secret of watch(store, "myapp/db", { intervalMs: 60_000 })) {
+  if (secret) reconnect(secret.fields());
+}
+```
+
+  </TabItem>
+  <TabItem label="Go">
+
+```go
+for secret, err := range kleidouchos.Watch(ctx, store, "myapp/db", &kleidouchos.WatchOptions{Interval: time.Minute}) {
+	if err != nil { /* not_found continues; other errors end the watch */ }
+	if secret != nil { reconnect(secret.Fields()) }
+}
+```
+
+  </TabItem>
+  <TabItem label="Rust">
+
+```rust
+let mut changes = watch(&store, "myapp/db", WatchOptions { interval: Duration::from_secs(60) });
+while let Some(result) = changes.next().await {
+    if let Ok(secret) = result { reconnect(secret.fields()?)?; }
+}
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+async for secret in watch(store, "myapp/db", interval=60.0):
+    if secret is not None:
+        reconnect(secret.fields())
+```
+
+  </TabItem>
+</Tabs>
+
+The first value is always given. Later values are given only when bytes change, or fields change on Vault and OpenBao. `not_found` is given once and the watch continues. `unavailable` and a timed-out read are retried at the next interval. Any other error ends the watch.
+
+At the default interval, AWS makes about 43,200 billed reads per month, about $0.22 at $0.05 per 10,000 calls.
+
+See [Watching](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#watching) in the specification.

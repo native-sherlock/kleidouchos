@@ -1,0 +1,23 @@
+---
+title: Memory provider
+description: Keep secrets in a process-local map for application tests.
+---
+
+# Memory provider
+
+The `memory` provider stores names and values in a map. Without `values`, it starts empty.
+
+```json
+{
+  "provider": "memory",
+  "values": {
+    "myapp/db": { "username": "test", "password": "secret" }
+  }
+}
+```
+
+The map is changed live. A caller sees values written or deleted through the store. `previous` is the value the last `set` replaced. A value present in the map before opening has no previous value, and `delete` drops the previous value.
+
+The TypeScript provider also accepts `secrets` as an older name for `values`. Other languages use `values`.
+
+See [Providers](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#providers) in the specification and [Testing with `memory`](/kleidouchos/guides/testing/).

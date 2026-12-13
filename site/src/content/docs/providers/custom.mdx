@@ -1,0 +1,57 @@
+---
+title: Custom providers
+description: Register a provider for a store that kleidouchos does not include.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
+# Custom providers
+
+Register a provider with `register(id, factory)`. The factory receives the configuration and returns a provider. Registering an existing id replaces it, including a built-in id, so a test can replace a real store.
+
+A provider must implement `get`. Other operations are optional. If it does not implement `set`, `delete`, `list` or `previous`, the call answers `unsupported`.
+
+| Rule | Behaviour |
+|---|---|
+| Provider id | `provider` names the registered id. An id that is not registered is `unknown_provider`. |
+| Required operation | `get` reads the current value. |
+| Optional operations | `set`, `delete`, `list` and `previous` may be omitted. |
+| Errors | Use the seven error kinds and never include secret values or tokens in errors or logs. |
+| Dependencies | A provider's dependencies are installed only by the application that uses that provider. |
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+register("test-store", (config) => ({
+  async get(name) { return new Secret(new TextEncoder().encode(config.values[name])); },
+}));
+```
+
+  </TabItem>
+  <TabItem label="Go">
+
+```go
+kleidouchos.Register("test-store", func(config kleidouchos.Config) (kleidouchos.Store, error) {
+	return testStore{values: config["values"]}, nil
+})
+```
+
+  </TabItem>
+  <TabItem label="Rust">
+
+```rust
+register("test-store", || Box::new(TestStore::default()));
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+kleidouchos.register("test-store", lambda config: TestStore(config["values"]))
+```
+
+  </TabItem>
+</Tabs>
+
+See [Configuration](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#configuration) and [Rules for every provider](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#rules-for-every-provider).

@@ -1,0 +1,49 @@
+---
+title: Rotation
+description: Hand over a secret with set, previous and fresh reads.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
+# Rotation
+
+Kleidouchos does not ask a store to rotate a secret. A writer calls `set` with the new value. During the handover, a reader can try the value before the last change with `version: "previous"`.
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+await store.set("myapp/db", { username: "app", password: nextPassword });
+const previous = await store.get("myapp/db", { version: "previous" });
+```
+
+  </TabItem>
+  <TabItem label="Go">
+
+```go
+err := store.SetFields(ctx, "myapp/db", nextFields)
+previous, err := store.Get(ctx, "myapp/db", &kleidouchos.GetOptions{Version: kleidouchos.Previous})
+```
+
+  </TabItem>
+  <TabItem label="Rust">
+
+```rust
+store.set_fields("myapp/db", &next_fields, CallOptions::default()).await?;
+let previous = store.get("myapp/db", GetOptions { version: Version::Previous, ..Default::default() }).await?;
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+await store.set("myapp/db", {"username": "app", "password": next_password})
+previous = await store.get("myapp/db", version="previous")
+```
+
+  </TabItem>
+</Tabs>
+
+Vault, OpenBao, AWS Secrets Manager and `memory` keep a previous value. `file` answers `unsupported`. A secret with no earlier value is `not_found`. A cache never holds `previous`; it always reads the store.
+
+See [Reading](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#reading) and the provider rules in the specification.

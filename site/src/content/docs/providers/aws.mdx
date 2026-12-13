@@ -1,0 +1,57 @@
+---
+title: AWS Secrets Manager
+description: Configure the AWS Secrets Manager provider and its SDK settings.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
+# AWS Secrets Manager
+
+The provider id is `aws-secrets-manager`. Install its language-specific integration only when the application uses it.
+
+| Setting | Meaning |
+|---|---|
+| `region` | Optional AWS region. Without it, the AWS SDK uses its own settings, including `AWS_REGION`. |
+| AWS SDK settings | The default credential chain and settings such as `AWS_ENDPOINT_URL` apply. |
+
+Credentials come from EKS Pod Identity, IRSA, environment variables, the shared credentials file or an instance role. Missing credentials are `unavailable`; credentials refused by AWS are `denied`.
+
+A UTF-8 value is stored as `SecretString`; other bytes use `SecretBinary`. Values over 65,536 bytes are `invalid_value`. `delete` uses AWS's default recovery window, so a later `set` restores a secret before writing its new value.
+
+The `previous` version uses AWS's `AWSPREVIOUS` stage. AWS list results can take a few minutes to show a recently changed name. The prefix is checked exactly after AWS's case-insensitive filter.
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+import "kleidouchos/aws-secrets-manager";
+const store = open({ provider: "aws-secrets-manager", region: "eu-west-1" });
+```
+
+  </TabItem>
+  <TabItem label="Go">
+
+```go
+import _ "github.com/native-sherlock/kleidouchos/go/aws-secrets-manager"
+store, err := kleidouchos.Open(ctx, kleidouchos.Config{"provider": "aws-secrets-manager", "region": "eu-west-1"})
+```
+
+  </TabItem>
+  <TabItem label="Rust">
+
+```rust
+let store = open(Config::new(json!({ "provider": "aws-secrets-manager", "region": "eu-west-1" })))?;
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+import kleidouchos.aws_secrets_manager
+store = kleidouchos.open({"provider": "aws-secrets-manager", "region": "eu-west-1"})
+```
+
+  </TabItem>
+</Tabs>
+
+See [Providers](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#providers) in the specification.

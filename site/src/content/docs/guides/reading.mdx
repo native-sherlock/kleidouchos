@@ -1,0 +1,57 @@
+---
+title: Reading secrets
+description: Read current and previous secret values, fields and bytes, with limits and cancellation.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
+# Reading secrets
+
+`get(name)` reads the current secret. An empty name is `not_found`. A read stops when its caller cancels it and after 10 seconds unless the caller sets a shorter or longer limit.
+
+Use `fresh` after a failed login when another process may have changed the value. A fresh read skips the cache.
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+const secret = await store.get("myapp/db", { fresh: true, timeoutMs: 5_000, signal });
+const bytes = secret.bytes();
+const fields = secret.fields();
+```
+
+  </TabItem>
+  <TabItem label="Go">
+
+```go
+secret, err := store.Get(ctx, "myapp/db", &kleidouchos.GetOptions{Fresh: true})
+bytes := secret.Bytes()
+fields, err := secret.Fields()
+```
+
+  </TabItem>
+  <TabItem label="Rust">
+
+```rust
+let secret = store.get("myapp/db", GetOptions { fresh: true, ..Default::default() }).await?;
+let bytes = secret.bytes();
+let fields = secret.fields()?;
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+secret = await store.get("myapp/db", fresh=True, timeout=5.0)
+bytes_value = secret.bytes()
+fields = secret.fields()
+```
+
+  </TabItem>
+</Tabs>
+
+`bytes()` returns the stored value. `fields()` returns a map of strings. A non-object, a non-string field or invalid UTF-8 is `invalid_value`.
+
+The `version` option is `current` by default. Set it to `previous` when rotating a secret; the [rotation guide](/kleidouchos/guides/rotation/) explains which providers keep an earlier value.
+
+See [Reading](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#reading) in the specification for cancellation, caller limits and provider behaviour.

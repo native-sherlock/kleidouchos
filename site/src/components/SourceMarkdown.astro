@@ -1,0 +1,21 @@
+---
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { marked } from "marked";
+
+interface Props {
+  file: "specification" | "changelog";
+}
+
+const { file }: Props = Astro.props;
+const sourcePath = resolve(
+  process.cwd(),
+  "..",
+  file === "specification" ? "docs/specification.md" : "CHANGELOG.md",
+);
+const source = await readFile(sourcePath, "utf8");
+// biome-ignore lint/correctness/noUnusedVariables: Astro consumes this value in set:html.
+const html = await marked.parse(source);
+---
+
+<div class="source-document" set:html={html} />

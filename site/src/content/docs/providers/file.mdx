@@ -1,0 +1,21 @@
+---
+title: File provider
+description: Store one secret per file with safe paths and atomic writes.
+---
+
+# File provider
+
+The `file` provider stores one secret at `<dir>/<name>`. Set `dir` to the root directory. A code-only `fileFor(name)` can map a secret name to a different path, such as a mounted Kubernetes Secret layout.
+
+| Setting | Meaning |
+|---|---|
+| `dir` | The directory containing the secrets. |
+| `fileFor` | Optional code-only mapping from a secret name to a path. |
+
+A path that leaves `dir`, contains `..` or a NUL byte is `not_found`. A directory that cannot be opened is `unavailable`; a file that cannot be read or written is `denied`.
+
+`set` writes a temporary file whose name begins with `..`, syncs it, then renames it into place. New files are `0600` and new folders are `0700`. This keeps a reader from seeing a half-written replacement. `delete` removes the file or symlink and never what a symlink points to.
+
+`get` reads the file afresh each time. `list` returns regular files relative to `dir`, including symlinks to files inside `dir`; symlinks to folders and entries beginning with `..` are excluded. When `fileFor` is used, `list` is `unsupported` because the mapping cannot be reversed.
+
+See [Providers](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#providers) in the specification.

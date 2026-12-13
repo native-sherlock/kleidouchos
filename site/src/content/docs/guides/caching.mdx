@@ -1,0 +1,57 @@
+---
+title: Caching
+description: Add an optional cache without changing provider calls or rotation behaviour.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
+# Caching
+
+There is no cache by default. `cached(store, ttl)` wraps a store and keeps current reads until the time-to-live expires.
+
+A read with `fresh` always passes through the cache. `set` and `delete` pass through and remove that name, so the process reads back what it wrote. A different process can remain cached until its TTL expires.
+
+`list` passes through the cache. A read of `previous` never comes from the cache. `watch` uses fresh reads, so it sees changes through a cached store.
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+const store = cached(open(config), 30_000);
+const current = await store.get("myapp/db");
+const fresh = await store.get("myapp/db", { fresh: true });
+```
+
+  </TabItem>
+  <TabItem label="Go">
+
+```go
+store := kleidouchos.Cached(client, 30*time.Second)
+secret, err := store.Get(ctx, "myapp/db", nil)
+fresh, err := store.Get(ctx, "myapp/db", &kleidouchos.GetOptions{Fresh: true})
+```
+
+  </TabItem>
+  <TabItem label="Rust">
+
+```rust
+let store = cached(store, Duration::from_secs(30));
+let current = store.get("myapp/db", GetOptions::default()).await?;
+let fresh = store.get("myapp/db", GetOptions { fresh: true, ..Default::default() }).await?;
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+store = cached(open(config), ttl=30.0)
+current = await store.get("myapp/db")
+fresh = await store.get("myapp/db", fresh=True)
+```
+
+  </TabItem>
+</Tabs>
+
+The cache never holds `previous`. This keeps rotation reads tied to the provider's earlier value rather than a possibly stale current value.
+
+See [Reading](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#reading) and [Rules for every provider](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#rules-for-every-provider).

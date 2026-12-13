@@ -1,0 +1,57 @@
+---
+title: Writing, deleting and listing
+description: Store bytes or fields, delete names, and list names by prefix.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
+# Writing, deleting and listing
+
+`set(name, value)` creates a secret or replaces its value. Give it bytes or a map of string fields. `delete(name)` removes a secret; deleting a name that is not present succeeds. `list(prefix)` returns every matching name, sorted by UTF-8 bytes.
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+await store.set("myapp/db", { username: "app", password });
+await store.set("myapp/certificate", certificateBytes);
+await store.delete("myapp/old");
+const names = await store.list("myapp/");
+```
+
+  </TabItem>
+  <TabItem label="Go">
+
+```go
+err := store.SetFields(ctx, "myapp/db", map[string]string{"username": "app", "password": password})
+err = store.Set(ctx, "myapp/certificate", certificateBytes)
+err = store.Delete(ctx, "myapp/old")
+names, err := store.List(ctx, "myapp/")
+```
+
+  </TabItem>
+  <TabItem label="Rust">
+
+```rust
+store.set_fields("myapp/db", &fields, CallOptions::default()).await?;
+store.set("myapp/certificate", &certificate_bytes, CallOptions::default()).await?;
+store.delete("myapp/old", CallOptions::default()).await?;
+let names = store.list("myapp/", CallOptions::default()).await?;
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+await store.set("myapp/db", {"username": "app", "password": password})
+await store.set("myapp/certificate", certificate_bytes)
+await store.delete("myapp/old")
+names = await store.list("myapp/")
+```
+
+  </TabItem>
+</Tabs>
+
+A `set` is not compare-and-set. If two writes run at once, the store keeps one of the values. `list` fetches every page and applies the prefix exactly; an empty prefix lists every name.
+
+See [Writing, deleting and listing](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#writing-deleting-and-listing) in the specification.
