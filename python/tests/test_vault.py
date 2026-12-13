@@ -254,3 +254,35 @@ def test_previous_of_a_version_deleted_in_the_store_is_not_found(
     assert raised.value.kind == "not_found"
     url = "http://vault.invalid/v1/secret/data/myapp/db"
     assert read == [url, f"{url}?version=2"]
+
+
+@pytest.mark.parametrize(
+    ("metadata", "kind"),
+    [
+        ({}, "unavailable"),
+        ({"version": None}, "unavailable"),
+        ({"version": "2"}, "unavailable"),
+        ({"version": 2.5}, "unavailable"),
+        ({"version": True}, "unavailable"),
+        ({"version": 0}, "unavailable"),
+        ({"version": -1}, "unavailable"),
+        ({"version": 1}, "not_found"),  # no earlier version
+    ],
+)
+def test_previous_of_an_answer_with_no_usable_version_number_is_unavailable(
+    tmp_path: Path, metadata: dict[str, object], kind: str
+) -> None:
+    read = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if answer := signed_in(request):
+            return answer
+        read.append(str(request.url))
+        data = {"data": {"v": "SENTINEL-value"}, "metadata": metadata}
+        return httpx.Response(200, json={"data": data})
+
+    store = kleidouchos.open(config(tmp_path, handler))
+    with pytest.raises(KleidouchosError) as raised:
+        asyncio.run(store.get("myapp/db", version="previous"))
+    assert raised.value.kind == kind
+    assert read == ["http://vault.invalid/v1/secret/data/myapp/db"]

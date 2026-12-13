@@ -70,6 +70,32 @@ test("memory's previous: a change to the map records none, and a set that replac
 
 const utf8 = (s: string) => new TextEncoder().encode(s);
 
+test("cached keeps no value from a read that a set overtook", async () => {
+  let value = "one";
+  let reads = 0;
+  let release: (secret: Secret) => void = () => {};
+  const store = cached(
+    {
+      get: async () =>
+        ++reads === 1
+          ? new Promise<Secret>((r) => {
+              release = r;
+            })
+          : new Secret(utf8(value)),
+      set: async (_, v) => {
+        value = v as string;
+      },
+    },
+    60_000,
+  );
+  const held = store.get("a");
+  await store.set("a", "two");
+  release(new Secret(utf8("one")));
+  assert.deepEqual((await held).bytes(), utf8("one"));
+  assert.deepEqual((await store.get("a")).bytes(), utf8("two"));
+  assert.equal(reads, 2);
+});
+
 // A read that hangs as a request does: it keeps the process alive until its signal aborts.
 const hang = (signal: AbortSignal) =>
   new Promise<Secret>((_, reject) => {

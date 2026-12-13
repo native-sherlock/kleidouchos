@@ -16,6 +16,9 @@ type cache struct {
 	ttl   time.Duration
 	mu    sync.Mutex
 	m     map[string]entry
+	// writes counts sets and deletes. A read fills the cache only if none came
+	// while it ran, or it could put back the value one replaced.
+	writes int
 }
 
 // Cached keeps each secret for ttl. A read with Fresh set skips the cache and
@@ -27,21 +30,21 @@ func Cached(store Store, ttl time.Duration) *Client {
 }
 
 func (c *cache) Get(ctx context.Context, name string, opts *GetOptions) (*Secret, error) {
-	fresh := opts != nil && opts.Fresh
-	if !fresh {
-		c.mu.Lock()
-		e, ok := c.m[name]
-		c.mu.Unlock()
-		if ok && time.Now().Before(e.expires) {
-			return e.secret, nil
-		}
+	c.mu.Lock()
+	e, ok := c.m[name]
+	writes := c.writes
+	c.mu.Unlock()
+	if ok && !(opts != nil && opts.Fresh) && time.Now().Before(e.expires) {
+		return e.secret, nil
 	}
 	s, err := c.store.Get(ctx, name, opts)
 	if err != nil {
 		return nil, err
 	}
 	c.mu.Lock()
-	c.m[name] = entry{s, time.Now().Add(c.ttl)}
+	if c.writes == writes {
+		c.m[name] = entry{s, time.Now().Add(c.ttl)}
+	}
 	c.mu.Unlock()
 	return s, nil
 }
@@ -83,5 +86,6 @@ func (c *cache) GetPrevious(ctx context.Context, name string) (*Secret, error) {
 func (c *cache) drop(name string) {
 	c.mu.Lock()
 	delete(c.m, name)
+	c.writes++
 	c.mu.Unlock()
 }

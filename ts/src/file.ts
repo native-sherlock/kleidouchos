@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
 import {
+  lstat,
   mkdir,
   open,
   readdir,
@@ -193,6 +194,8 @@ register("file", (config: Config) => {
               )
                 throw notFound();
               await file.writeFile(value, { signal });
+              // On disk before the rename, so a crash cannot lose a write reported done.
+              await file.sync();
             } finally {
               await file.close();
             }
@@ -215,8 +218,8 @@ register("file", (config: Config) => {
         await inFolder(top, parts, false, async (folder) => {
           await refuseOutside(top, folder, leaf);
           const at = join(folder, leaf);
-          // A folder is not a secret: nothing to delete, and it stays.
-          if ((await stat(at).catch(() => undefined))?.isDirectory()) return;
+          // A folder is not a secret: nothing to delete, and it stays. A link, not followed, is unlinked like a file.
+          if ((await lstat(at).catch(() => undefined))?.isDirectory()) return;
           await unlink(at);
         });
       } catch (err) {

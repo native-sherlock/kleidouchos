@@ -258,6 +258,8 @@ class _Cached:
         self._store = store
         self._ttl = ttl
         self._entries: dict[str, tuple[Secret, float]] = {}
+        # Each set and delete counts one, so a read that one overtook keeps nothing.
+        self._changes = 0
 
     async def get(
         self,
@@ -272,8 +274,10 @@ class _Cached:
         hit = self._entries.get(name)
         if not fresh and hit is not None and hit[1] > time.monotonic():
             return hit[0]
+        changes = self._changes
         secret = await self._store.get(name, fresh=fresh, timeout=timeout)
-        self._entries[name] = (secret, time.monotonic() + self._ttl)
+        if self._changes == changes:
+            self._entries[name] = (secret, time.monotonic() + self._ttl)
         return secret
 
     async def set(
@@ -287,12 +291,14 @@ class _Cached:
             await _call(self._store, "set")(name, value, timeout=timeout)
         finally:
             self._entries.pop(name, None)
+            self._changes += 1
 
     async def delete(self, name: str, *, timeout: float | None = None) -> None:
         try:
             await _call(self._store, "delete")(name, timeout=timeout)
         finally:
             self._entries.pop(name, None)
+            self._changes += 1
 
     async def list(
         self, prefix: str = "", *, timeout: float | None = None

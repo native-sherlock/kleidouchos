@@ -128,6 +128,7 @@ impl Store for Vault {
             let current = self.read(&url, name).await?;
             let n = current["data"]["metadata"]["version"]
                 .as_u64()
+                .filter(|&n| n >= 1)
                 .ok_or_else(not_kv2)?;
             if n <= 1 {
                 return Err(Error::new(

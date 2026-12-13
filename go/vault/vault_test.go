@@ -104,3 +104,26 @@ func TestCancelledSignInDoesNotFailTheReadsWaitingForIt(t *testing.T) {
 		t.Errorf("%d sign-ins, want 2: the cancelled one and one the waiting reads share", n)
 	}
 }
+
+// previous needs the current version's number, a whole number from 1: an answer
+// without one is not what a key-value store version 2 gives.
+func TestPreviousWithNoUsableVersionNumberIsUnavailable(t *testing.T) {
+	for _, metadata := range []string{`{}`, `null`, `{"version":null}`, `{"version":"2"}`, `{"version":2.5}`, `{"version":0}`, `{"version":-1}`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/auth/kubernetes/login" {
+				io.WriteString(w, `{"auth":{"client_token":"example"}}`)
+				return
+			}
+			io.WriteString(w, `{"data":{"data":{"password":"example"},"metadata":`+metadata+`}}`)
+		}))
+		store, err := open(t, srv.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = store.Get(context.Background(), "myapp/db", &kleidouchos.GetOptions{Version: kleidouchos.Previous})
+		if k, _ := kleidouchos.KindOf(err); k != kleidouchos.Unavailable {
+			t.Errorf("metadata %s: got %v, want unavailable", metadata, err)
+		}
+		srv.Close()
+	}
+}

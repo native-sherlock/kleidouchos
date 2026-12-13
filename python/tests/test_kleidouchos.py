@@ -1,6 +1,7 @@
 """What the conformance cases cannot check through the memory and file providers."""
 
 import asyncio
+import errno
 import os
 import sys
 import threading
@@ -178,6 +179,79 @@ def test_cached_over_a_store_without_set_delete_and_list_answers_unsupported() -
             assert raised.value.kind == "unsupported"
 
     asyncio.run(main())
+
+
+class _HoldsFirstRead:
+    """Its first read waits for the config's ``release`` and gives what that is set to; the rest read ``values``."""
+
+    def __init__(self, config: Config) -> None:
+        self._release: asyncio.Future[bytes] = config["release"]
+        self._values: dict[str, bytes] = config["values"]
+        self._reads = 0
+
+    async def get(self, name: str, *, fresh: bool) -> Secret:
+        self._reads += 1
+        if self._reads == 1:
+            return Secret(await self._release)
+        return Secret(self._values[name])
+
+    async def set(self, name: str, value: bytes) -> None:
+        self._values[name] = value
+
+
+kleidouchos.register("holds-first-read", _HoldsFirstRead)
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+def test_cached_keeps_nothing_from_a_read_that_a_set_overtook(fresh: bool) -> None:
+    async def main() -> None:
+        release = asyncio.get_running_loop().create_future()
+        config = {"release": release, "values": {"a": b"one"}}
+        store = kleidouchos.cached(
+            kleidouchos.open({"provider": "holds-first-read"} | config), 60
+        )
+        read = asyncio.ensure_future(store.get("a", fresh=fresh))
+        await asyncio.sleep(0)  # the read starts and waits on the store
+        await store.set("a", "two")
+        release.set_result(b"one")
+        assert (await read).bytes() == b"one"  # its caller still gets its own answer
+        assert (await store.get("a")).bytes() == b"two"
+
+    asyncio.run(main())
+
+
+def test_file_set_whose_sync_fails_keeps_the_old_value_and_no_new_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a").write_bytes(b"SENTINEL-value one")
+
+    def fsync(fd: int) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    store = kleidouchos.open({"provider": "file", "dir": str(tmp_path)})
+    with pytest.raises(KleidouchosError) as raised:
+        asyncio.run(store.set("a", b"SENTINEL-value two"))
+    assert raised.value.kind == "unavailable"
+    assert os.listdir(tmp_path) == ["a"]
+    assert (tmp_path / "a").read_bytes() == b"SENTINEL-value one"
+
+
+def test_file_delete_of_a_name_that_is_a_folder_leaves_it_as_on_macos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "sub").mkdir()
+    unlink = os.unlink
+
+    def unlink_as_on_macos(path: str) -> None:
+        if os.path.isdir(path):  # macOS refuses with EPERM, not Linux's EISDIR
+            raise PermissionError(errno.EPERM, "Operation not permitted", path)
+        unlink(path)
+
+    monkeypatch.setattr(os, "unlink", unlink_as_on_macos)
+    store = kleidouchos.open({"provider": "file", "dir": str(tmp_path)})
+    asyncio.run(store.delete("sub"))
+    assert (tmp_path / "sub").is_dir()
 
 
 @pytest.mark.skipif(

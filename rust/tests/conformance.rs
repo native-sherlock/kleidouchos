@@ -825,6 +825,43 @@ mod vault {
         assert_eq!(logins.load(Ordering::SeqCst), 2);
     }
 
+    // No store answers so, so no case can: a read with no usable version number is
+    // unavailable; version 1 has no earlier one.
+    #[tokio::test]
+    async fn previous_without_a_version_number_is_unavailable() {
+        use kleidouchos::Kind::{NotFound, Unavailable};
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("previous-without-a-version");
+        std::fs::create_dir_all(&dir).unwrap();
+        let token_file = dir.join("token");
+        std::fs::write(&token_file, "SENTINEL-token-1").unwrap();
+        for (metadata, kind) in [
+            (json!({}), Unavailable),
+            (json!({ "version": null }), Unavailable),
+            (json!({ "version": "2" }), Unavailable),
+            (json!({ "version": 2.5 }), Unavailable),
+            (json!({ "version": true }), Unavailable),
+            (json!({ "version": 0 }), Unavailable),
+            (json!({ "version": -1 }), Unavailable),
+            (json!({ "version": 1 }), NotFound),
+        ] {
+            let answer = json!({ "data": { "data": {}, "metadata": metadata } });
+            let answer = answer.to_string();
+            let port = serve(move |_| std::future::ready((200, answer.clone()))).await;
+            let store = kleidouchos::open(kleidouchos::Config::new(json!({
+                "provider": "vault",
+                "address": format!("http://127.0.0.1:{port}"),
+                "auth": { "method": "token", "tokenFile": token_file },
+            })))
+            .unwrap();
+            let previous = kleidouchos::GetOptions {
+                version: kleidouchos::Version::Previous,
+                ..Default::default()
+            };
+            let err = store.get("myapp/db", previous).await.unwrap_err();
+            assert_eq!(err.kind(), Some(kind), "{metadata}: {err}");
+        }
+    }
+
     // No case can hand over a client: this one reaches the store only through its proxy.
     #[tokio::test]
     async fn a_supplied_http_client_is_used() {

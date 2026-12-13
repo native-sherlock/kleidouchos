@@ -8,6 +8,7 @@ import asyncio
 import builtins
 import errno
 import os
+import stat
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
@@ -76,6 +77,8 @@ class _File:
                 with os.fdopen(fd, "wb") as f:
                     _check(f.fileno(), root)
                     f.write(value)
+                    f.flush()
+                    os.fsync(f.fileno())
                 # A rename replaces a link in place of the file, and follows none.
                 os.replace(temp, os.path.join(folder, leaf))
             except BaseException:
@@ -86,13 +89,19 @@ class _File:
     def _delete(self, file: str) -> None:
         root, path = self._place(file)
         *parts, leaf = os.path.relpath(path, root).split(os.sep)
-        # A file or folder that is not there, or a name that is a folder, holds no secret to delete; unlink leaves a folder.
+        # A file or folder that is not there holds no secret to delete.
         with (
             _failures("deleted"),
-            suppress(FileNotFoundError, NotADirectoryError, IsADirectoryError),
+            suppress(FileNotFoundError, NotADirectoryError),
             _folder(root, parts, make=False) as folder,
         ):
-            os.unlink(os.path.join(folder, leaf))
+            target = os.path.join(folder, leaf)
+            try:
+                os.unlink(target)
+            except OSError:
+                # Nor does a folder, which unlink leaves: Linux answers EISDIR, macOS EPERM.
+                if not stat.S_ISDIR(os.lstat(target).st_mode):
+                    raise
 
     def _list(self) -> builtins.list[str]:
         root = self._root()

@@ -44,6 +44,62 @@ func TestCachedOfAGetOnlyStoreIsUnsupported(t *testing.T) {
 	}
 }
 
+// holdingStore keeps one value. While hold is set, a Get tells started it began
+// and answers with what release sends.
+type holdingStore struct {
+	value   []byte
+	hold    bool
+	started chan struct{}
+	release chan []byte
+}
+
+func (s *holdingStore) Get(context.Context, string, *kleidouchos.GetOptions) (*kleidouchos.Secret, error) {
+	if s.hold {
+		s.started <- struct{}{}
+		return kleidouchos.NewSecret(<-s.release), nil
+	}
+	return kleidouchos.NewSecret(s.value), nil
+}
+
+func (s *holdingStore) Set(_ context.Context, _ string, value []byte) error {
+	s.value = value
+	return nil
+}
+
+// A cached read that began before a set and ends after it gives its caller its
+// own answer, but does not put that old value in the cache.
+func TestCachedReadThatEndsAfterASetDoesNotKeepTheOldValue(t *testing.T) {
+	ctx := context.Background()
+	store := &holdingStore{value: []byte("one"), hold: true, started: make(chan struct{}), release: make(chan []byte)}
+	c := kleidouchos.Cached(store, time.Minute)
+	held := make(chan string)
+	go func() {
+		s, err := c.Get(ctx, "myapp/db", nil)
+		if err != nil {
+			t.Error(err)
+			held <- ""
+			return
+		}
+		held <- string(s.Bytes())
+	}()
+	<-store.started
+	store.hold = false
+	if err := c.Set(ctx, "myapp/db", []byte("two")); err != nil {
+		t.Fatal(err)
+	}
+	store.release <- []byte("one")
+	if v := <-held; v != "one" {
+		t.Fatalf("the held read gave %q, want its own answer, one", v)
+	}
+	s, err := c.Get(ctx, "myapp/db", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := string(s.Bytes()); v != "two" {
+		t.Fatalf("got %q, want two, read from the store", v)
+	}
+}
+
 // A version other than Current and Previous is unsupported, and never reaches the provider.
 func TestOtherVersionIsUnsupported(t *testing.T) {
 	c := kleidouchos.Cached(memory.New(map[string][]byte{"myapp/db": []byte("v")}), time.Minute)
@@ -91,6 +147,29 @@ func TestMemoryStoreGetHonoursVersion(t *testing.T) {
 	_, err := s.Get(ctx, "myapp/db", &kleidouchos.GetOptions{Version: kleidouchos.Previous + 1})
 	if k, _ := kleidouchos.KindOf(err); k != kleidouchos.Unsupported {
 		t.Fatalf("another version: got %v, want unsupported", err)
+	}
+}
+
+// file's Delete removes a symlink inside dir, to a folder or dangling, like any
+// other link, and leaves the folder it leads to.
+func TestFileDeleteRemovesASymlinkToAFolder(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "folder"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"to-folder": "folder", "dangling": "missing"} {
+		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+		if err := file.New(dir, nil).(kleidouchos.Deleter).Delete(context.Background(), link); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, link)); !os.IsNotExist(err) {
+			t.Errorf("%s: the link is still there (%v)", link, err)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "folder")); err != nil || !fi.IsDir() {
+		t.Fatalf("the folder is gone: %v", err)
 	}
 }
 

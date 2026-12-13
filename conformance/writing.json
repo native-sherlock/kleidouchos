@@ -1090,6 +1090,48 @@
       ]
     },
     {
+      "name": "file delete of a symlink to a folder inside dir removes the symlink and leaves the folder",
+      "providers": [
+        "file"
+      ],
+      "covers": [
+        "file:delete",
+        "file:symlink-inside"
+      ],
+      "seed": {
+        "sub/x": "SENTINEL-value"
+      },
+      "symlinks": {
+        "link-dir": "sub"
+      },
+      "steps": [
+        {
+          "get": "link-dir/x",
+          "expect": {
+            "bytes": "SENTINEL-value"
+          }
+        },
+        {
+          "delete": "link-dir",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "link-dir/x",
+          "expect": {
+            "error": "not_found"
+          }
+        },
+        {
+          "get": "sub/x",
+          "expect": {
+            "bytes": "SENTINEL-value"
+          }
+        }
+      ]
+    },
+    {
       "name": "file set and delete refuse a dangling symlink that leads outside dir",
       "providers": [
         "file"
@@ -1167,6 +1209,19 @@
             "names": [
               "dangling-in"
             ]
+          }
+        },
+        {
+          "set": "missing-two",
+          "value": "SENTINEL-value two",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "get": "dangling-in-too",
+          "expect": {
+            "error": "not_found"
           }
         }
       ]

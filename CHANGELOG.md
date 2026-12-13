@@ -2,6 +2,16 @@
 
 Every language is released at the same version, and one version means the same behaviour everywhere: the [specification](docs/specification.md) at that version, checked by the [conformance cases](conformance/). Below 1.0, a minor version can change behaviour; a patch version only fixes it.
 
+## 0.4.1
+
+### Fixed
+
+- **Go, TypeScript and Python:** `file`'s `set` syncs the new file to disk before renaming it into place, as Rust's did, so a crash cannot lose a write that was reported done.
+- **Every language:** `cached` no longer puts back an old value when a `get` that began before a `set` or `delete` of the same name ends after it; the process reads back what it wrote, as the specification says.
+- **Rust and Python:** on macOS, `delete` of a name that is a folder succeeds and leaves the folder, as on Linux, instead of answering `denied`.
+- **Go and TypeScript:** `file`'s `delete` of a name that is a symlink to a folder removes the symlink, as Rust and Python did; the folder it points to stays. Go's also removes a dangling symlink inside `dir`, which it left before.
+- **Every language:** `vault`'s read of `previous`, when Vault's answer has no usable version number, is `unavailable` in every language.
+
 ## 0.4.0 (2026-12-13)
 
 ### Added

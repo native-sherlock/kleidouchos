@@ -157,3 +157,19 @@ if (process.platform === "linux")
       await rm(root, { recursive: true, force: true });
     }
   });
+
+// A link is unlinked like a file, wherever it leads inside dir; only a real folder stays.
+test("file: delete removes a link to a folder and a dangling link, and leaves the folder", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kleidouchos-file-"));
+  try {
+    await mkdir(join(dir, "folder"));
+    await symlink("folder", join(dir, "to-folder"));
+    await symlink("missing", join(dir, "dangling"));
+    const store = open({ provider: "file", dir });
+    await store.delete("to-folder");
+    await store.delete("dangling");
+    assert.deepEqual(await readdir(dir), ["folder"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

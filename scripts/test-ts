@@ -1,6 +1,7 @@
 #!/bin/sh
 # TypeScript: lint, then the tests on Bun and on Node, with AWS Emulator running for the AWS
-# provider (started by aws-emulator).
+# provider (started by aws-emulator). Then the Node tests again on Node 22, the oldest Node that
+# engines names and the one the release runs, in Docker.
 set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
 . "$here/scripts/aws-emulator"
@@ -12,3 +13,14 @@ bun run lint
 # removing the stores' containers can take longer; each test sets its own limit.
 bun test --timeout 30000
 node --test "test/*.test.ts"
+
+# As for Rust's oldest version: the host's network, the Docker socket and a docker CLI so the tests
+# start their own stores, the emulator's settings with their files at the same paths, and the
+# repository with the node_modules installed above.
+docker run --rm -v kleidouchos-docker-cli:/out --entrypoint cp docker:cli /usr/local/bin/docker /out/
+docker run --rm --network host \
+	-v /var/run/docker.sock:/var/run/docker.sock -v kleidouchos-docker-cli:/opt/docker-cli:ro \
+	-v "$here:/src:ro" -v "$aws_files:$aws_files:ro" \
+	-e AWS_ENDPOINT_URL -e AWS_REGION -e AWS_EC2_METADATA_DISABLED \
+	-e AWS_SHARED_CREDENTIALS_FILE -e AWS_CA_BUNDLE -e NODE_EXTRA_CA_CERTS \
+	-w /src/ts node:22 sh -euc 'PATH="/opt/docker-cli:$PATH" node --test "test/*.test.ts"'

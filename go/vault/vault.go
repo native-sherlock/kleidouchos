@@ -133,9 +133,9 @@ func (s *store) GetPrevious(ctx context.Context, name string) (*kleidouchos.Secr
 		Data struct{ Metadata struct{ Version int } }
 	}
 	switch {
-	case json.Unmarshal(body, &r) != nil:
+	case json.Unmarshal(body, &r) != nil, r.Data.Metadata.Version < 1: // missing or null decodes as 0
 		return nil, notKV2()
-	case r.Data.Metadata.Version <= 1:
+	case r.Data.Metadata.Version == 1:
 		return nil, kleidouchos.Errorf(kleidouchos.NotFound, nil, "no previous value of %q", name)
 	}
 	if body, err = s.read(ctx, fmt.Sprintf("%s?version=%d", target, r.Data.Metadata.Version-1), name); err != nil {

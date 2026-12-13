@@ -70,8 +70,8 @@ func (s *store) Get(_ context.Context, name string, opts *kleidouchos.GetOptions
 }
 
 // Set writes value to a new file, ..kleidouchos-<random>, in the target's
-// folder, making missing folders 0700, then renames it over the target, so a
-// reader sees the old value or the new one, never part of one.
+// folder, making missing folders 0700, syncs it to disk, then renames it over
+// the target, so a reader sees the old value or the new one, never part of one.
 func (s *store) Set(_ context.Context, name string, value []byte) error {
 	root, file, err := s.open(name)
 	if err != nil {
@@ -92,7 +92,9 @@ func (s *store) Set(_ context.Context, name string, value []byte) error {
 	if err != nil {
 		return failed(err, "write", name)
 	}
-	_, err = f.Write(value)
+	if _, err = f.Write(value); err == nil {
+		err = f.Sync() // on disk before the rename, so a crash cannot lose a write reported done
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -113,9 +115,13 @@ func (s *store) Delete(_ context.Context, name string) error {
 		return err
 	}
 	defer root.Close()
-	// Remove takes a symlink itself, so one that leads outside dir is refused
-	// here, as Get refuses it.
-	fi, err := root.Stat(file)
+	// Remove takes a symlink itself, so one that leads outside dir, dangling or
+	// not, is refused here, as Get refuses it.
+	if _, err := root.Stat(file); err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+		return failed(err, "delete", name)
+	}
+	// Lstat, so a symlink to a folder, or a dangling one, is removed like any link.
+	fi, err := root.Lstat(file)
 	switch {
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
 		return nil

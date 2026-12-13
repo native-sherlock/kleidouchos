@@ -189,7 +189,12 @@ const vault: Factory = (config: Config) => {
     async previous(name, { signal }) {
       // The current version's number, then the one before it; version 1 has none.
       const n = (await read(name, "", signal))?.metadata?.version;
-      if (typeof n !== "number" || n <= 1) throw notFound();
+      if (!Number.isInteger(n) || n < 1)
+        throw new KleidouchosError(
+          "unavailable",
+          "the store's answer names no version of the secret",
+        );
+      if (n === 1) throw notFound();
       return secretOf(await read(name, `?version=${n - 1}`, signal));
     },
     async set(name, value, { signal }) {

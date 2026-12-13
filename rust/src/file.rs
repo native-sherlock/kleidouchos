@@ -327,12 +327,7 @@ fn write(root: &Path, file: &Path, value: &[u8]) -> io::Result<bool> {
 
 /// Removes `file` beneath `root`, if it is there; false when the path leads outside it.
 fn remove(root: &Path, file: &Path) -> io::Result<bool> {
-    let absent = |e: &io::Error| {
-        matches!(
-            e.kind(),
-            ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::IsADirectory
-        )
-    };
+    let absent = |e: &io::Error| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory);
     let folder = match folder(root, file, false) {
         Ok(Some(folder)) => folder,
         Ok(None) => return Ok(false),
@@ -346,6 +341,8 @@ fn remove(root: &Path, file: &Path) -> io::Result<bool> {
         return Ok(false);
     }
     match fs::remove_file(&target) {
+        // A folder is left. Its unlink fails with EISDIR on Linux but EPERM on macOS, so it is asked.
+        Err(_) if fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir()) => Ok(true),
         Err(e) if absent(&e) => Ok(true),
         removed => removed.map(|()| true),
     }

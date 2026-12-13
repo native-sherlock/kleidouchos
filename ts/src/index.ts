@@ -220,6 +220,8 @@ export function cached(
   ttlMs: number,
 ): Store {
   const entries = new Map<string, { secret: Secret; until: number }>();
+  // Bumped by each set and delete: a read that one overtook keeps its value out of the cache.
+  let changes = 0;
   return {
     async get(name, options = {}) {
       // Any version but the current one, so an unknown one reaches the store and is unsupported.
@@ -227,8 +229,10 @@ export function cached(
         return store.get(name, options);
       const hit = entries.get(name);
       if (!options.fresh && hit && hit.until > Date.now()) return hit.secret;
+      const seen = changes;
       const secret = await store.get(name, options);
-      entries.set(name, { secret, until: Date.now() + ttlMs });
+      if (changes === seen)
+        entries.set(name, { secret, until: Date.now() + ttlMs });
       return secret;
     },
     async set(name, value, options) {
@@ -236,6 +240,7 @@ export function cached(
       try {
         await store.set(name, value, options);
       } finally {
+        changes++;
         entries.delete(name);
       }
     },
@@ -244,6 +249,7 @@ export function cached(
       try {
         await store.delete(name, options);
       } finally {
+        changes++;
         entries.delete(name);
       }
     },

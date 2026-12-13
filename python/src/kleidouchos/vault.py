@@ -238,7 +238,8 @@ def _version(body: bytes) -> int:
     data = answer.get("data") if isinstance(answer, dict) else None
     metadata = data.get("metadata") if isinstance(data, dict) else None
     version = metadata.get("version") if isinstance(metadata, dict) else None
-    if not isinstance(version, int):
+    # Versions count from 1; JSON's true is a bool, which Python counts as an int.
+    if type(version) is not int or version < 1:
         raise KleidouchosError(
             "unavailable", "the store's answer names no version of the secret"
         )
