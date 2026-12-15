@@ -20,4 +20,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with: { toolchain: "1.100", components: "clippy, rustfmt" }
       - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: "10.0.x" }
       - run: scripts/test-all

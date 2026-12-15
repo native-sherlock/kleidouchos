@@ -175,7 +175,7 @@ Every error is one of `not_found`, `denied`, `unavailable`, `invalid_value`, `un
 
 ## Development
 
-Needs Bun 1.4 or newer, Node 22 or newer, Go 1.26 or newer, Rust 1.100 or newer, uv (which fetches Python 3.15 and 3.12), and Docker, with `curl` and `openssl`. The tests run each provider against its real store: Vault and OpenBao, and AWS Emulator.
+Needs Bun 1.4 or newer, Node 22 or newer, Go 1.26 or newer, Rust 1.100 or newer, uv (which fetches Python 3.15 and 3.12), the .NET 10 SDK, and Docker, with `curl` and `openssl`. The tests run each provider against its real store: Vault and OpenBao, and AWS Emulator.
 
 ```sh
 scripts/test-all     # lint, then every language, the documentation samples and the site

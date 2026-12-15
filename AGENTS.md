@@ -27,7 +27,7 @@ Commit each independently tested slice with its tests and docs, and push it. A c
 
 Every language is released together, at one version, by `.github/workflows/release.yml`:
 
-1. In one commit, set the version in `rust/Cargo.toml`, `python/pyproject.toml` and `ts/package.json` (with their lockfiles), and date its section of `CHANGELOG.md`. `scripts/release-notes X.Y.Z` checks both, and prints the release's notes.
+1. In one commit, set the version in `rust/Cargo.toml`, `python/pyproject.toml`, `ts/package.json` (with their lockfiles) and `dotnet/Directory.Build.props`, and date its section of `CHANGELOG.md`. `scripts/release-notes X.Y.Z` checks both, and prints the release's notes.
 2. Run `scripts/test-all` on it, push it, then push the tag `vX.Y.Z` on that commit.
 3. The workflow checks and tests the tag, then waits for the owner to approve the jobs on the environment `release`. Approved, it publishes to crates.io, PyPI and npm through trusted publishing (no token is stored anywhere), then tags the Go modules `go/vX.Y.Z` and `go/aws-secrets-manager/vX.Y.Z` and creates the GitHub release.
 

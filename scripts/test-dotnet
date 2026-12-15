@@ -1,0 +1,33 @@
+#!/bin/sh
+# .NET: format, build with warnings as errors, and tests on the SDK installed here (.NET 10, the
+# floor), then the tests again on the newest .NET, 11, in Docker. The vault and openbao cases start
+# their own containers; AWS Emulator is started by aws-emulator and reached through the SDK's own
+# settings.
+set -eu
+here="$(cd "$(dirname "$0")/.." && pwd)"
+. "$here/scripts/aws-emulator"
+cd "$here/dotnet"
+dotnet restore --locked-mode
+dotnet format --verify-no-changes --no-restore
+dotnet build --no-restore
+dotnet test --no-build
+
+# The tests are built for net10.0 and run on 11 by RollForward; KLEIDOUCHOS_DOTNET_MAJOR makes a
+# test check that they did. The lock files are left out, as the newest SDK may resolve the
+# implicit packages differently. As the Rust floor's run does: the container has the host's
+# network, so the tests reach the stores on 127.0.0.1, the Docker socket and a docker CLI (the
+# static one of the image docker:cli), and the emulator's settings with their files at the same
+# paths. The NuGet cache is a volume, so a second run is quick.
+docker run --rm -v kleidouchos-docker-cli:/out --entrypoint cp docker:cli /usr/local/bin/docker /out/
+docker run --rm --network host \
+	-v /var/run/docker.sock:/var/run/docker.sock -v kleidouchos-docker-cli:/opt/docker-cli:ro \
+	-v "$here:/src:ro" -v "$aws_files:$aws_files:ro" \
+	-v kleidouchos-nuget:/root/.nuget/packages \
+	-e AWS_ENDPOINT_URL -e AWS_REGION -e AWS_EC2_METADATA_DISABLED \
+	-e AWS_SHARED_CREDENTIALS_FILE -e AWS_CA_BUNDLE \
+	-e KLEIDOUCHOS_DOTNET_MAJOR=11 -e DOTNET_NOLOGO=1 -e DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+	mcr.microsoft.com/dotnet/sdk:11.0 sh -euc '
+		mkdir /work
+		tar -C /src --exclude=bin --exclude=obj --exclude=packages.lock.json -c dotnet conformance | tar -C /work -x
+		export PATH="/opt/docker-cli:$PATH"
+		cd /work/dotnet && dotnet test'

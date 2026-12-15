@@ -10,3 +10,6 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
+dotnet/**/bin/
+dotnet/**/obj/
+dotnet/**/TestResults/
