@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Kleidouchos/Kleidouchos.csproj" />
+    <Project Path="src/Kleidouchos.AwsSecretsManager/Kleidouchos.AwsSecretsManager.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Kleidouchos.Tests/Kleidouchos.Tests.csproj" />

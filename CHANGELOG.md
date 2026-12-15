@@ -7,7 +7,7 @@ Every language is released at the same version, and one version means the same b
 ### Added
 
 - **Documentation:** a task-focused usage guide is available at the project's GitHub Pages site, with Markdown copies for AI readers.
-- **.NET:** a fifth language, for .NET 10 and newer, built to the same specification and run against the same conformance cases. The NuGet package `Kleidouchos` has no dependency beyond the runtime. It has `SecretStore.Open`, `GetAsync` (with `Fresh` and `Version`), `SetAsync`, `DeleteAsync`, `ListAsync`, `SecretStore.Cached` and `SecretStore.Watch` on `Task`, `CancellationToken` and `IAsyncEnumerable`, and the `memory`, `file` and `vault` (also `openbao`) providers; a provider of your own implements `IProvider`, whose calls other than `GetAsync` answer `unsupported` by default.
+- **.NET:** a fifth language, for .NET 10 and newer, built to the same specification and run against the same conformance cases. The NuGet package `Kleidouchos` has no dependency beyond the runtime. It has `SecretStore.Open`, `GetAsync` (with `Fresh` and `Version`), `SetAsync`, `DeleteAsync`, `ListAsync`, `SecretStore.Cached` and `SecretStore.Watch` on `Task`, `CancellationToken` and `IAsyncEnumerable`, and the `memory`, `file`, `vault` (also `openbao`) providers, and, in a second package, `Kleidouchos.AwsSecretsManager`, the `aws-secrets-manager` provider on AWS's SDK, which `AwsSecretsManager.Register()` registers; a provider of your own implements `IProvider`, whose calls other than `GetAsync` answer `unsupported` by default.
 
 ## 0.4.1 (2026-12-13)
 
