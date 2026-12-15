@@ -1,6 +1,6 @@
 # Specification
 
-Each language's library, in TypeScript, Go, Rust and Python, follows this document, and one set of conformance cases (`conformance/`) tests them all.
+Each language's library, in TypeScript, Go, Rust, Python and .NET, follows this document, and one set of conformance cases (`conformance/`) tests them all.
 
 ## Reading
 
@@ -12,6 +12,7 @@ Each language's library, in TypeScript, Go, Rust and Python, follows this docume
 | TypeScript | `options.signal`, an `AbortSignal` | `options.timeoutMs` | the signal's reason, by default an `AbortError` or a `TimeoutError` |
 | Rust | dropping the read's future | `GetOptions::timeout` | nothing once dropped; out of time, an `Error` with no kind and `is_timeout()` true |
 | Python | cancelling the read's task | `timeout=`, in seconds | `asyncio.CancelledError` or `TimeoutError` |
+| .NET | the `CancellationToken` | `GetOptions.Timeout`, a `TimeSpan` | `OperationCanceledException`; out of time, `TimeoutException` |
 
 `options.version` picks which value: `current`, the default, or `previous`, the value the secret had before its last change, so a reader can try the old value while a rotation hands over to the new one. A secret with no earlier value, or whose earlier value the store no longer holds, is `not_found` for `previous`. A provider that keeps no earlier values answers `unsupported`, as does any version other than these two. No cache holds `previous`: it always reads the store. What `previous` gives after a `delete` and a later `set` is each store's own (Providers).
 
@@ -21,6 +22,7 @@ Each language's library, in TypeScript, Go, Rust and Python, follows this docume
 | TypeScript | `get(name, { version: "previous" })` | `previous(name, { signal })`, an optional method of `Provider` |
 | Rust | `get(name, GetOptions { version: Version::Previous, ..Default::default() })` | `Store::get_previous(name)`, whose default body answers `unsupported` |
 | Python | `get(name, version="previous")` | `async def previous(self, name) -> Secret` on the provider |
+| .NET | `GetAsync(name, new GetOptions { Version = SecretVersion.Previous })` | `IProvider.GetPreviousAsync(name, cancellationToken)`, whose default body answers `unsupported` |
 
 A provider gives `previous` through a call of its own, never through `get`'s options, so a provider written before `previous` existed answers `unsupported` rather than the current value.
 
@@ -45,6 +47,7 @@ Each of the three stops the way `get` does: when the caller cancels it, and afte
 | TypeScript | `set(name, value, options)`, where `value` is a `Uint8Array`, a `string` (stored as UTF-8) or a `Record<string, string>` of fields | `delete(name, options)` | `list(prefix, options) → string[]` | `options.signal` and `options.timeoutMs` |
 | Rust | `set(name, value: &[u8], CallOptions)`, `set_fields(name, &HashMap<String, String>, CallOptions)` | `delete(name, CallOptions)` | `list(prefix, CallOptions) → Vec<String>` | dropping the future, and `CallOptions::timeout` |
 | Python | `set(name, value, timeout=)`, where `value` is `bytes`, a `str` (stored as UTF-8) or a `Mapping[str, str]` of fields | `delete(name, timeout=)` | `list(prefix, timeout=) → list[str]` | cancelling the task, and `timeout=` |
+| .NET | `SetAsync(name, ReadOnlyMemory<byte> value, options, cancellationToken)`, and the same with an `IReadOnlyDictionary<string, string>` of fields | `DeleteAsync(name, options, cancellationToken)` | `ListAsync(prefix, options, cancellationToken) → IReadOnlyList<string>` | the `CancellationToken`, and `CallOptions.Timeout` |
 
 ## Watching
 
@@ -62,6 +65,7 @@ A read that is `unavailable`, or that stops at its 10-second limit, gives nothin
 | TypeScript | `watch(store, name, { intervalMs, signal })`, an `AsyncIterable<Secret \| null>` | a `Secret`; `null` | thrown by the loop | `signal`, or leaving the loop |
 | Rust | `watch(&store, name, WatchOptions { interval })`, a `Watch` whose `next().await` gives `Option<Result<Secret, Error>>` | `Some(Ok(secret))`; `Some(Err(e))` of kind `NotFound`, and it goes on | `Some(Err(e))` of any other kind, then `None` | dropping the `Watch` |
 | Python | `watch(store, name, interval=60.0)`, an `AsyncGenerator[Secret \| None, None]`, whose `aclose()` stops it at once | a `Secret`; `None` | raised by the loop | leaving the loop, or cancelling its task, which raises `asyncio.CancelledError` as any cancelled task does |
+| .NET | `SecretStore.Watch(store, name, new WatchOptions { Interval = d }, cancellationToken)`, an `IAsyncEnumerable<Secret?>` | a `Secret`; `null` | thrown by the loop | cancelling the token, or leaving the loop |
 
 ## Errors
 
@@ -83,14 +87,15 @@ No error, log line or message ever holds a secret's value or a token.
 
 ## Configuration
 
-The configuration is plain data, a JSON object, so it can come from environment variables, a file or a service's response. `provider` picks the provider; the other settings are the provider's own. Settings that only code can give, such as an HTTP client or `fileFor`, go in the same object in Go, TypeScript and Python, and through `Config::with(key, value)` in Rust, whose JSON values cannot hold them.
+The configuration is plain data, a JSON object, so it can come from environment variables, a file or a service's response. `provider` picks the provider; the other settings are the provider's own. Settings that only code can give, such as an HTTP client or `fileFor`, go in the same object in Go, TypeScript and Python, and through `Config::with(key, value)` in Rust and `Config.With(key, value)` in .NET, whose JSON values cannot hold them.
 
-`register(id, factory)` adds a provider, so another store can be supported without changing kleidouchos. The built-in providers register themselves: in Go, TypeScript and Python when their package or module is imported, in Rust when they are built in (Rules for every provider). Registering an id again replaces its provider, a built-in's too, so a test can put its own in its place.
+`register(id, factory)` adds a provider, so another store can be supported without changing kleidouchos. The built-in providers register themselves: in Go, TypeScript and Python when their package or module is imported, in Rust when they are built in, and in .NET by the core, except `aws-secrets-manager`, a package of its own, which `AwsSecretsManager.Register()` registers (Rules for every provider). Registering an id again replaces its provider, a built-in's too, so a test can put its own in its place.
 
 A provider supports only the calls it can do. Any other call is `unsupported`, so a provider written for reading only keeps working and answers `unsupported` to `set`, `delete` and `list`.
 - **Go:** a provider's `Store` has only `Get`. It adds the other calls by implementing `Setter`, `Deleter` and `Lister`. `Open` and `Cached` return a `*Client`, which has every call.
 - **TypeScript and Python:** a provider's methods other than `get` are optional.
 - **Rust:** `Store`'s other methods have default bodies that answer `unsupported`.
+- **.NET:** a provider implements `IProvider`, whose methods other than `GetAsync` are default interface methods that answer `unsupported`. `Open` and `Cached` return a `SecretStore`, which has every call.
 
 ## Providers
 
@@ -123,9 +128,9 @@ The previous value, for each provider:
 
 ## Rules for every provider
 
-- Using one provider never installs another's dependencies. In TypeScript, kleidouchos is one npm package, `kleidouchos`, with one import path per provider (`kleidouchos/vault`, `kleidouchos/aws-secrets-manager`, `kleidouchos/file`, `kleidouchos/memory`), and AWS's SDK is an optional peer dependency that only `kleidouchos/aws-secrets-manager` needs. In Go, the core and `vault`, `file` and `memory` are one module with no dependencies, and `aws-secrets-manager` is a module of its own. In Rust, kleidouchos is one crate, `kleidouchos`: `file` and `memory` are always in, and `vault` and `aws-secrets-manager` are features, off by default. In Python, it is one package, `kleidouchos`, with one module per provider (`kleidouchos.vault`, `kleidouchos.aws_secrets_manager`, `kleidouchos.file`, `kleidouchos.memory`), and the extras `kleidouchos[vault]` and `kleidouchos[aws]` install the first two's dependencies.
+- Using one provider never installs another's dependencies. In TypeScript, kleidouchos is one npm package, `kleidouchos`, with one import path per provider (`kleidouchos/vault`, `kleidouchos/aws-secrets-manager`, `kleidouchos/file`, `kleidouchos/memory`), and AWS's SDK is an optional peer dependency that only `kleidouchos/aws-secrets-manager` needs. In Go, the core and `vault`, `file` and `memory` are one module with no dependencies, and `aws-secrets-manager` is a module of its own. In Rust, kleidouchos is one crate, `kleidouchos`: `file` and `memory` are always in, and `vault` and `aws-secrets-manager` are features, off by default. In Python, it is one package, `kleidouchos`, with one module per provider (`kleidouchos.vault`, `kleidouchos.aws_secrets_manager`, `kleidouchos.file`, `kleidouchos.memory`), and the extras `kleidouchos[vault]` and `kleidouchos[aws]` install the first two's dependencies. In .NET, it is two NuGet packages: `Kleidouchos`, with the core, `vault`, `file` and `memory`, which needs nothing beyond the runtime, and `Kleidouchos.AwsSecretsManager`, which needs AWS's SDK.
 - No cache by default. A caching wrapper, `cached(store, ttl)`, is optional, and `fresh` always passes through it. `set` and `delete` pass through it and drop the name from it, so a process reads back what it wrote itself; another process's cache keeps the old value until `ttl` runs out. `list` and a read of `previous` pass through it, and `watch` reads with `fresh`, so through it too.
-- The HTTP client can be supplied, for a private certificate authority or a proxy: an `*http.Client` in Go, `fetch` in TypeScript, a `reqwest::Client` in Rust, an `httpx.AsyncClient` in Python. A provider built on its store's own SDK takes that SDK's own client where it takes one, as Rust's `aws-secrets-manager` does (`aws_secrets_manager::HttpClient`), since that SDK does not read `AWS_CA_BUNDLE`; where it takes none, it follows the SDK's own settings. A client of the wrong type is `invalid_config`.
+- The HTTP client can be supplied, for a private certificate authority or a proxy: an `*http.Client` in Go, `fetch` in TypeScript, a `reqwest::Client` in Rust, an `httpx.AsyncClient` in Python, an `HttpClient` in .NET. A provider built on its store's own SDK takes that SDK's own client where it takes one, as Rust's `aws-secrets-manager` does (`aws_secrets_manager::HttpClient`), since that SDK does not read `AWS_CA_BUNDLE`; where it takes none, it follows the SDK's own settings. A client of the wrong type is `invalid_config`.
 - A provider passes the conformance cases before it is released. `vault` is tested against both a real Vault and a real OpenBao in Docker, AWS Secrets Manager against AWS's own emulator, AWS Emulator, with its telemetry off.
 
 ## Out of scope
