@@ -32,6 +32,10 @@ pub type HttpClient = reqwest::Client;
 const MAX_BODY: usize = 8 << 20;
 
 pub(crate) fn from_config(config: &Config) -> Result<Box<dyn Store>, Error> {
+    Ok(Box::new(vault(config)?))
+}
+
+fn vault(config: &Config) -> Result<Vault, Error> {
     let bad = |message: &str| Error::new(Kind::InvalidConfig, message);
     let base = config
         .string("address")?
@@ -90,13 +94,13 @@ pub(crate) fn from_config(config: &Config) -> Result<Box<dyn Store>, Error> {
             Error::new(Kind::Unavailable, "cannot make an HTTP client").with_source(e)
         })?,
     };
-    Ok(Box::new(Vault {
+    Ok(Vault {
         mount: join(&base, ["v1"].into_iter().chain(mount.split('/'))),
         login,
         token_file: token_file.into(),
         client,
         token: Mutex::new(None),
-    }))
+    })
 }
 
 struct Vault {
@@ -177,12 +181,12 @@ impl Store for Vault {
     ) -> BoxFuture<'a, Result<Vec<String>, Error>> {
         Box::pin(async move {
             let folder = &prefix[..prefix.rfind('/').map_or(0, |i| i + 1)];
-            if folder.strip_suffix('/').is_some_and(climbs) {
-                return Ok(Vec::new());
-            }
             let list = Method::from_bytes(b"LIST").expect("LIST is a method");
             let (mut names, mut folders) = (Vec::new(), vec![folder.to_owned()]);
             while let Some(folder) = folders.pop() {
+                if folder.strip_suffix('/').is_some_and(climbs) {
+                    continue;
+                }
                 let segments = ["metadata"].into_iter().chain(folder.split('/'));
                 let body = match self
                     .call(list.clone(), &join(&self.mount, segments), None)
@@ -379,13 +383,124 @@ fn plain(path: &str) -> bool {
     !climbs(path) && !path.contains(['%', '?', '#'])
 }
 
-/// `base` with `segments` added to its path, each percent-encoded, so that none can
-/// add a `/`, a `?` or a `#`.
+/// `base` with `segments` added to its path, each percent-encoded but for letters,
+/// digits and `-._~`, so that none can add a `/`, a `?` or a `#`. Encoded here, as
+/// `Url` drops a tab or a line break instead, which names another place. A `.` or
+/// `..` part is the caller's to refuse: `Url` would climb.
 fn join<'a>(base: &Url, segments: impl IntoIterator<Item = &'a str>) -> Url {
+    let mut path = base.path().trim_end_matches('/').to_owned();
+    for segment in segments {
+        path.push('/');
+        for byte in segment.bytes() {
+            match byte {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    path.push(byte.into());
+                }
+                _ => path.push_str(&format!("%{byte:02X}")),
+            }
+        }
+    }
     let mut url = base.clone();
-    url.path_segments_mut()
-        .expect("an http URL has a path")
-        .pop_if_empty()
-        .extend(segments);
+    url.set_path(&path);
     url
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(address: &str, part: &str) -> Result<Vault, Error> {
+        vault(&Config::new(json!({
+            "address": address,
+            "mount": format!("kv/{part}"),
+            "auth": { "method": "kubernetes", "role": "r", "tokenFile": "t", "path": part },
+        })))
+    }
+
+    /// Every address for `part`, as a name's part, a folder, a mount's and `auth.path`.
+    fn check(address: &str, root: &str, part: &str, encoded: &str) {
+        let vault = at(address, part).unwrap();
+        let mount = format!("{root}/v1/kv/{encoded}");
+        let name = vault.url("data", &format!("myapp/{part}/db")).unwrap();
+        assert_eq!(name.as_str(), format!("{mount}/data/myapp/{encoded}/db"));
+        let folder = join(&vault.mount, ["metadata", part, ""]);
+        assert_eq!(folder.as_str(), format!("{mount}/metadata/{encoded}/"));
+        let (login, _) = vault.login.unwrap();
+        assert_eq!(login.as_str(), format!("{root}/v1/auth/{encoded}/login"));
+    }
+
+    #[test]
+    fn a_part_never_changes_the_address_around_it() {
+        for (part, encoded) in [
+            ("my\tapp", "my%09app"),
+            ("my\napp", "my%0Aapp"),
+            ("my\rapp", "my%0Dapp"),
+            ("my\0app", "my%00app"),
+            ("\tmyapp\n", "%09myapp%0A"),
+            ("\t", "%09"),
+            (".\t.", ".%09."),
+            (".\n", ".%0A"),
+            ("a\\..\\b", "a%5C..%5Cb"),
+            ("my app", "my%20app"),
+            ("clé", "cl%C3%A9"),
+            ("aZ09-._~", "aZ09-._~"),
+        ] {
+            check("http://store:1", "http://store:1", part, encoded);
+        }
+    }
+
+    #[test]
+    fn a_percent_question_mark_or_hash_is_part_of_a_name_and_refused_elsewhere() {
+        let store = at("http://store:1", "kubernetes").unwrap();
+        for (part, encoded) in [("%2e%2e", "%252e%252e"), ("a?b", "a%3Fb"), ("a#b", "a%23b")] {
+            assert_eq!(
+                store.url("data", part).unwrap().path(),
+                format!("/v1/kv/kubernetes/data/{encoded}")
+            );
+            assert!(
+                at("http://store:1", part).is_err_and(|e| e.kind() == Some(Kind::InvalidConfig))
+            );
+        }
+    }
+
+    #[test]
+    fn an_address_keeps_a_path_of_its_own() {
+        for (address, root) in [
+            ("http://store:1/", "http://store:1"),
+            ("http://store:1//", "http://store:1"),
+            ("http://store:1/proxy/a%2Fb", "http://store:1/proxy/a%2Fb"),
+            ("http://store:1/proxy/a%2Fb/", "http://store:1/proxy/a%2Fb"),
+        ] {
+            check(address, root, "my\tapp", "my%09app");
+        }
+    }
+
+    /// No real store gives such keys, so a listener that answers once stands in for one.
+    #[tokio::test]
+    async fn list_enters_no_folder_with_an_empty_or_dot_part() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let mut store = at(&address, "kubernetes").unwrap();
+        store.token = Mutex::new(Some("made-up".to_owned()));
+        let answers = async {
+            for request in 0.. {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(stream.read_u8().await.unwrap());
+                }
+                let line = String::from_utf8_lossy(&head);
+                assert_eq!(request, 0, "asked again: {line}");
+                let body = r#"{"data":{"keys":["../","./","/","x"]}}"#;
+                let head = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length:";
+                let answer = format!("{head} {}\r\n\r\n{body}", body.len());
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            }
+        };
+        tokio::select! {
+            names = store.list("", CallOptions::default()) => assert_eq!(names.unwrap(), ["x"]),
+            () = answers => unreachable!("the listener never stops"),
+        }
+    }
 }

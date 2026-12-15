@@ -50,6 +50,7 @@ const required = [
   "name:nul",
   "fields:invalid-utf8",
   "vault:auth-path",
+  "vault:name-encoding",
   "file:dir-not-a-directory",
   "set",
   "set:fields",

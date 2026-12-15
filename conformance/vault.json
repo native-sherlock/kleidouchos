@@ -492,6 +492,50 @@
       ]
     },
     {
+      "name": "vault never takes a name with a tab for another secret",
+      "providers": ["vault", "openbao"],
+      "covers": ["vault:name-encoding", "error:unavailable"],
+      "seed": { "myapp/db": "{\"v\":\"SENTINEL-value\"}" },
+      "steps": [
+        { "get": "myapp\t/db", "expect": { "error": "unavailable" } },
+        { "get": "myapp/db", "expect": { "fields": { "v": "SENTINEL-value" } } },
+        { "get": "myapp\t/db", "version": "previous", "expect": { "error": "unavailable" } },
+        { "get": "myapp/db", "expect": { "fields": { "v": "SENTINEL-value" } } },
+        {
+          "set": "myapp\t/db",
+          "value": { "fields": { "v": "SENTINEL-value other" } },
+          "expect": { "error": "unavailable" }
+        },
+        { "get": "myapp/db", "expect": { "fields": { "v": "SENTINEL-value" } } },
+        { "delete": "myapp\t/db", "expect": { "error": "unavailable" } },
+        { "get": "myapp/db", "expect": { "fields": { "v": "SENTINEL-value" } } },
+        { "list": "myapp\t/", "expect": { "error": "unavailable" } },
+        { "get": "myapp/db", "expect": { "fields": { "v": "SENTINEL-value" } } }
+      ]
+    },
+    {
+      "name": "vault never takes a name with a line break for another secret",
+      "providers": ["vault", "openbao"],
+      "covers": ["vault:name-encoding", "error:unavailable"],
+      "seed": { "myapp/db": "{\"v\":\"SENTINEL-value\"}" },
+      "steps": [
+        { "get": "myapp\n/db", "expect": { "error": "unavailable" } },
+        { "get": "myapp/db", "expect": { "fields": { "v": "SENTINEL-value" } } },
+        { "get": "myapp\n/db", "version": "previous", "expect": { "error": "unavailable" } },
+        { "get": "myapp/db", "expect": { "fields": { "v": "SENTINEL-value" } } },
+        {
+          "set": "myapp\n/db",
+          "value": { "fields": { "v": "SENTINEL-value other" } },
+          "expect": { "error": "unavailable" }
+        },
+        { "get": "myapp/db", "expect": { "fields": { "v": "SENTINEL-value" } } },
+        { "delete": "myapp\n/db", "expect": { "error": "unavailable" } },
+        { "get": "myapp/db", "expect": { "fields": { "v": "SENTINEL-value" } } },
+        { "list": "myapp\n/", "expect": { "error": "unavailable" } },
+        { "get": "myapp/db", "expect": { "fields": { "v": "SENTINEL-value" } } }
+      ]
+    },
+    {
       "name": "a refused token leads to one fresh sign-in for a read of previous too",
       "providers": [
         "vault",

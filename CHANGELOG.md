@@ -2,6 +2,15 @@
 
 Every language is released at the same version, and one version means the same behaviour everywhere: the [specification](docs/specification.md) at that version, checked by the [conformance cases](conformance/). Below 1.0, a minor version can change behaviour; a patch version only fixes it.
 
+## 0.5.1 (unreleased)
+
+Rust users of `vault` or `openbao` should update. Go, TypeScript, Python and .NET are at 0.5.1 with no change of behaviour.
+
+### Fixed
+
+- **Rust:** in `vault` (also `openbao`), a tab or a line break in a name was dropped, so the call reached another secret. `set` of `myapp<tab>/db` wrote over `myapp/db`, and `delete` of it removed every version of `myapp/db` for good, in 0.3.0 to 0.5.0; `get` gave the value of `myapp/db`, in 0.2.0 to 0.5.0. `list` had the same fault. A part such as `.<tab>.` was read as `..`. An app whose names come from outside it, such as from a request, should update now. Each part of a name, of `mount` and of `auth.path` is now percent-encoded. By default, Vault and OpenBao refuse a name with a tab or a line break, so such a call is `unavailable` and changes nothing.
+- **Rust:** in `vault`, every `/` at the end of `address` is dropped, not only the last.
+
 ## 0.5.0 (2026-12-15)
 
 Go, TypeScript, Rust and Python are at 0.5.0 with no change of behaviour: the version is shared, and .NET is new.
