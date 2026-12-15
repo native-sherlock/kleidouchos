@@ -2,7 +2,9 @@
 
 Every language is released at the same version, and one version means the same behaviour everywhere: the [specification](docs/specification.md) at that version, checked by the [conformance cases](conformance/). Below 1.0, a minor version can change behaviour; a patch version only fixes it.
 
-## 0.5.0 (unreleased)
+## 0.5.0 (2026-12-15)
+
+Go, TypeScript, Rust and Python are at 0.5.0 with no change of behaviour: the version is shared, and .NET is new.
 
 ### Added
 
