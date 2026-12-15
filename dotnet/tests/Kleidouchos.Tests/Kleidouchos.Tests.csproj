@@ -4,12 +4,19 @@
     <!-- The run on the newest .NET (scripts/test-dotnet) uses the net10.0 build. -->
     <RollForward>Major</RollForward>
     <IsPackable>false</IsPackable>
+    <!-- The tests pass the default token on purpose: the calls under test take the caller's own, which the test controls. -->
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The registry of providers is shared, and so are the stores the cases run against: one test at a time. -->
+    <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Kleidouchos/Kleidouchos.csproj" />
