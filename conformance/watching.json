@@ -118,8 +118,7 @@
         "memory",
         "file",
         "vault",
-        "openbao",
-        "aws-secrets-manager"
+        "openbao"
       ],
       "covers": [
         "watch",

@@ -136,7 +136,9 @@ internal sealed class FileProvider : IProvider
         try
         {
             var path = Path.Join(root, string.Join('/', parts));
-            var real = ResolveStrict(path) ?? throw new FileNotFoundException();
+            // A loop of links ends in an error of the system's, as it does in the other languages, not in a missing file.
+            var resolved = RealPath(path) ?? throw new IOException("too many levels of symbolic links");
+            var real = System.IO.File.Exists(resolved) || Directory.Exists(resolved) ? resolved : throw new FileNotFoundException();
             if (!Inside(real, root) || Directory.Exists(real))
             {
                 throw NotFound(name);

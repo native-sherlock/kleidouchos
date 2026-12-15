@@ -247,6 +247,18 @@ public sealed class FileTests : IDisposable
     }
 
     [Fact]
+    public async Task AReadThroughASymlinkLoopIsUnavailableAsInEveryOtherLanguage()
+    {
+        var store = Open();
+        File.CreateSymbolicLink(Path.Join(Dir, "a"), "b");
+        File.CreateSymbolicLink(Path.Join(Dir, "b"), "a");
+
+        var error = await Assert.ThrowsAsync<KleidouchosException>(() => store.GetAsync("a"));
+
+        Assert.Equal(ErrorKind.Unavailable, error.Kind);
+    }
+
+    [Fact]
     public async Task APathFromFileForThatLeadsOutsideIsNotFoundForEveryCall()
     {
         var store = Open(_ => "../outside");
