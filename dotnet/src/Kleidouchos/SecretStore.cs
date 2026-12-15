@@ -170,6 +170,7 @@ public sealed class SecretStore : IProvider
     {
         "memory" => MemoryProvider.Create,
         "file" => FileProvider.Create,
+        "vault" or "openbao" => VaultProvider.Create,
         _ => null,
     };
 
