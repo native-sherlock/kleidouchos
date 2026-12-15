@@ -4,6 +4,8 @@ set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
 
 cd "$here"
+# The samples' types and the build need the site's own packages, which a fresh checkout lacks.
+(cd site && bun install --frozen-lockfile)
 bun x tsc -p site/tsconfig.samples.json --noEmit
 
 cd "$here/site/snippets/go"
