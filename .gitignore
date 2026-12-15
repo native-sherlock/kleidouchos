@@ -13,3 +13,5 @@ __pycache__/
 dotnet/**/bin/
 dotnet/**/obj/
 dotnet/**/TestResults/
+site/snippets/dotnet/bin/
+site/snippets/dotnet/obj/

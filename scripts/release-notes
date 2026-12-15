@@ -30,6 +30,8 @@ go get github.com/native-sherlock/kleidouchos/go@v$v
 go get github.com/native-sherlock/kleidouchos/go/aws-secrets-manager@v$v
 cargo add kleidouchos --features vault
 uv add 'kleidouchos[vault]'                          # or: pip install
+dotnet add package Kleidouchos --version $v
+dotnet add package Kleidouchos.AwsSecretsManager --version $v   # only for AWS Secrets Manager
 \`\`\`
 
 Every language follows the [specification](https://github.com/native-sherlock/kleidouchos/blob/v$v/docs/specification.md) at this version. The full history is in [CHANGELOG.md](https://github.com/native-sherlock/kleidouchos/blob/main/CHANGELOG.md).

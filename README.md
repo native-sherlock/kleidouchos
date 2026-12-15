@@ -14,14 +14,15 @@
   <a href="https://crates.io/crates/kleidouchos"><img alt="crates.io" src="https://img.shields.io/crates/v/kleidouchos.svg"></a>
   <a href="https://docs.rs/kleidouchos"><img alt="docs.rs" src="https://docs.rs/kleidouchos/badge.svg"></a>
   <a href="https://pypi.org/project/kleidouchos/"><img alt="PyPI" src="https://img.shields.io/pypi/v/kleidouchos.svg"></a>
+  <a href="https://www.nuget.org/packages/Kleidouchos"><img alt="NuGet" src="https://img.shields.io/nuget/v/Kleidouchos.svg"></a>
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-blue.svg"></a>
 </p>
 
 Your code asks for a secret by name. Plain configuration says which store to ask. Moving from one store to another changes the configuration, not the code.
 
 - **Stores:** HashiCorp Vault and OpenBao, AWS Secrets Manager, a folder of files, and an in-memory store for tests. Another store is one provider away.
-- **TypeScript, Go, Rust and Python**, built to one [specification](docs/specification.md) and tested against the same [conformance cases](conformance/).
-- **No dependency you do not use.** Each provider is its own import path, Go module, Rust feature or Python extra, so the Vault provider never pulls in the AWS SDK.
+- **TypeScript, Go, Rust, Python and .NET**, built to one [specification](docs/specification.md) and tested against the same [conformance cases](conformance/).
+- **No dependency you do not use.** Each provider is its own import path, Go module, Rust feature, Python extra or NuGet package, so the Vault provider never pulls in the AWS SDK.
 - **Reads, writes, deletes and lists**, reads the previous value during a rotation and watches for changes, with typed errors you can tell apart without reading messages, and no secret value or token in any error or log line. A provider of your own answers `unsupported` to a call it does not do.
 
 ## Install
@@ -39,9 +40,13 @@ cargo add kleidouchos --features vault   # features: vault, aws-secrets-manager
 
 # Python
 uv add 'kleidouchos[vault]'              # or: pip install; extras: vault, aws
+
+# .NET
+dotnet add package Kleidouchos
+dotnet add package Kleidouchos.AwsSecretsManager   # only for AWS Secrets Manager
 ```
 
-TypeScript is ESM only, on Node 22 and newer and on Bun 1.4 and newer. Go is 1.26 and newer. Rust is 1.88 and newer, on tokio; its two features need a C compiler to build (rustls with aws-lc-rs). Python is 3.12 and newer, on asyncio.
+TypeScript is ESM only, on Node 22 and newer and on Bun 1.4 and newer. Go is 1.26 and newer. Rust is 1.88 and newer, on tokio; its two features need a C compiler to build (rustls with aws-lc-rs). Python is 3.12 and newer, on asyncio. .NET is 10 and newer; `Kleidouchos` needs nothing beyond the runtime.
 
 ## Quick start
 
@@ -111,6 +116,21 @@ store = kleidouchos.open({
 fields = (await store.get("myapp/db")).fields()  # dict[str, str]
 ```
 
+**.NET**
+
+```csharp
+using System.Text.Json.Nodes;
+using Kleidouchos;
+
+var store = SecretStore.Open(new Config(new JsonObject
+{
+    ["provider"] = "vault", // also "openbao"
+    ["address"] = "https://vault.example:8200",
+    ["auth"] = new JsonObject { ["method"] = "kubernetes", ["role"] = "myapp", ["tokenFile"] = "/var/run/secrets/vault/token" },
+}));
+var fields = (await store.GetAsync("myapp/db")).Fields(); // IReadOnlyDictionary<string, string>
+```
+
 ### Writing, deleting and listing
 
 ```ts
@@ -119,7 +139,7 @@ await store.delete("myapp/old");
 const names = await store.list("myapp/"); // every name that begins with "myapp/", sorted
 ```
 
-Go, Rust and Python have the same calls: see [Writing, deleting and listing](docs/specification.md#writing-deleting-and-listing).
+Go, Rust, Python and .NET have the same calls: see [Writing, deleting and listing](docs/specification.md#writing-deleting-and-listing).
 
 ### Rotating
 
@@ -160,7 +180,7 @@ The configuration is plain data (a JSON object), so it can come from environment
 | `file` | One file per secret under a directory | `dir` |
 | `memory` | A map in the process, for tests | `values`, the map, in code |
 
-Each provider's settings, sign-in and behaviour are in the [specification](docs/specification.md#providers). Your own store is added with `register(id, factory)`.
+Each provider's settings, sign-in and behaviour are in the [specification](docs/specification.md#providers). In .NET, `vault`, `file` and `memory` are built in, and `AwsSecretsManager.Register()` adds `aws-secrets-manager`. Your own store is added with `register(id, factory)`.
 
 ## Errors
 

@@ -1,7 +1,7 @@
 name: release
 # A tag vX.Y.Z releases that version in every language: checked, tested, then published once the
-# owner approves the jobs waiting on the environment "release". crates.io, PyPI and npm trust this
-# workflow and that environment (trusted publishing), so no token is stored. AGENTS.md, Releasing.
+# owner approves the jobs waiting on the environment "release". crates.io, PyPI, npm and nuget.org
+# trust this workflow and that environment (trusted publishing), so no token is stored. AGENTS.md, Releasing.
 on:
   push:
     tags: ["v*"]
@@ -65,9 +65,33 @@ jobs:
       - run: bun install --frozen-lockfile && npm publish
         working-directory: ts
 
+  nuget:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: release
+    permissions: { contents: read, id-token: write }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: "10.0.x" }
+      - run: dotnet pack -c Release -o out
+        working-directory: dotnet
+      # A short-lived API key for this run, from this workflow's OIDC token.
+      - uses: NuGet/login@v1
+        id: login
+        with: { user: native-sherlock }
+      # The core first, which the AWS package needs; each with its symbols. A re-run skips what is there.
+      - run: |
+          v="${GITHUB_REF_NAME#v}"
+          for p in Kleidouchos Kleidouchos.AwsSecretsManager; do
+            dotnet nuget push "out/$p.$v.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          done
+        working-directory: dotnet
+        env: { NUGET_API_KEY: "${{ steps.login.outputs.NUGET_API_KEY }}" }
+
   # Last, so a version is only tagged for Go and announced once every registry has it.
   github:
-    needs: [crates, pypi, npm]
+    needs: [crates, pypi, npm, nuget]
     runs-on: ubuntu-latest
     environment: release
     permissions: { contents: write }

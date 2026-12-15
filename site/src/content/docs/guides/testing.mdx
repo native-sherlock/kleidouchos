@@ -47,6 +47,15 @@ store = kleidouchos.open({"provider": "memory", "values": {"myapp/db": {"usernam
 ```
 
   </TabItem>
+  <TabItem label=".NET">
+
+```csharp
+var values = new ConcurrentDictionary<string, byte[]>();
+values["myapp/db"] = Encoding.UTF8.GetBytes("""{"username":"test","password":"secret"}""");
+var store = SecretStore.Open(new Config(new JsonObject { ["provider"] = "memory" }).With("values", values));
+```
+
+  </TabItem>
 </Tabs>
 
 The provider changes the map live. `set` and `delete` are visible to the caller, and `previous` is the value the last `set` replaced. A value placed in the map before opening has no previous value.

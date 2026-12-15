@@ -50,6 +50,16 @@ names = await store.list("myapp/")
 ```
 
   </TabItem>
+  <TabItem label=".NET">
+
+```csharp
+await store.SetAsync("myapp/db", new Dictionary<string, string> { ["username"] = "app", ["password"] = password });
+await store.SetAsync("myapp/certificate", certificateBytes);
+await store.DeleteAsync("myapp/old");
+var names = await store.ListAsync("myapp/");
+```
+
+  </TabItem>
 </Tabs>
 
 A `set` is not compare-and-set. If two writes run at once, the store keeps one of the values. `list` fetches every page and applies the prefix exactly; an empty prefix lists every name.

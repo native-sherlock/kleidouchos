@@ -48,6 +48,15 @@ fields = secret.fields()
 ```
 
   </TabItem>
+  <TabItem label=".NET">
+
+```csharp
+var secret = await store.GetAsync("myapp/db", new GetOptions { Fresh = true, Timeout = TimeSpan.FromSeconds(5) }, cancellationToken);
+var bytes = secret.Bytes;
+var fields = secret.Fields();
+```
+
+  </TabItem>
 </Tabs>
 
 `bytes()` returns the stored value. `fields()` returns a map of strings. A non-object, a non-string field or invalid UTF-8 is `invalid_value`.

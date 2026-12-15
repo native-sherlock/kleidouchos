@@ -11,6 +11,8 @@ go vet ./...
 
 cargo check --manifest-path "$here/site/snippets/rust/Cargo.toml"
 
+dotnet build "$here/site/snippets/dotnet" --nologo
+
 MYPYPATH="$here/python/src" uv run --directory "$here/python" --all-extras mypy "$here/site/snippets/python/quick_start.py"
 
 cd "$here/site"

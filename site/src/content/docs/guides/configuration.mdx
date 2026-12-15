@@ -38,6 +38,13 @@ store = kleidouchos.open(json.loads(os.environ["SECRET_STORE_CONFIG"]))
 ```
 
   </TabItem>
+  <TabItem label=".NET">
+
+```csharp
+var store = SecretStore.Open(Config.Parse(Environment.GetEnvironmentVariable("SECRET_STORE_CONFIG")!));
+```
+
+  </TabItem>
 </Tabs>
 
 The settings most applications change are:

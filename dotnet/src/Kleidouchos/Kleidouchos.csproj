@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>Kleidouchos</RootNamespace>
+    <Description>Read, write, delete and list secrets through one small interface, in the store your configuration names: HashiCorp Vault and OpenBao, a folder of files, or memory. Nothing beyond the .NET runtime.</Description>
     <IsAotCompatible>true</IsAotCompatible>
     <!-- The file provider holds a folder open through three calls of libc (Native.cs). -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

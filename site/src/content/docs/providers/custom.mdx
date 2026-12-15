@@ -52,6 +52,19 @@ kleidouchos.register("test-store", lambda config: TestStore(config["values"]))
 ```
 
   </TabItem>
+  <TabItem label=".NET">
+
+```csharp
+SecretStore.Register("test-store", config => new TestStore());
+
+sealed class TestStore : IProvider
+{
+    public Task<Secret> GetAsync(string name, GetOptions options, CancellationToken cancellationToken) =>
+        Task.FromResult(new Secret("""{"password":"test"}"""u8.ToArray()));
+}
+```
+
+  </TabItem>
 </Tabs>
 
 See [Configuration](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#configuration) and [Rules for every provider](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#rules-for-every-provider).

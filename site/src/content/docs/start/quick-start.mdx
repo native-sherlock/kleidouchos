@@ -4,6 +4,7 @@ description: Read a field from Vault using Kubernetes authentication in each sup
 ---
 
 import { Code, TabItem, Tabs } from "@astrojs/starlight/components";
+import dotnetQuickStart from "../../../../snippets/dotnet/QuickStart.cs?raw";
 import goQuickStart from "../../../../snippets/go/quick-start.go?raw";
 import pythonQuickStart from "../../../../snippets/python/quick_start.py?raw";
 import rustQuickStart from "../../../../snippets/rust/quick-start.rs?raw";
@@ -34,8 +35,13 @@ This example reads the `myapp/db` secret from Vault. The application signs in wi
 <Code code={pythonQuickStart} lang="python" />
 
   </TabItem>
+  <TabItem label=".NET">
+
+<Code code={dotnetQuickStart} lang="csharp" />
+
+  </TabItem>
 </Tabs>
 
-The provider is registered when its language-specific module is imported. The `provider` setting names the store; the rest of the configuration is provider data.
+The provider is registered when its language-specific module is imported. In .NET, `vault`, `file` and `memory` are built in, and `AwsSecretsManager.Register()` adds AWS. The `provider` setting names the store; the rest of the configuration is provider data.
 
 See the [Vault and OpenBao provider guide](/kleidouchos/providers/vault/) for the address, mount and authentication settings, and the [Reading specification](https://github.com/native-sherlock/kleidouchos/blob/main/docs/specification.md#reading) for the complete behaviour.

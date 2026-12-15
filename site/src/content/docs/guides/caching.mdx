@@ -50,6 +50,15 @@ fresh = await store.get("myapp/db", fresh=True)
 ```
 
   </TabItem>
+  <TabItem label=".NET">
+
+```csharp
+var store = SecretStore.Cached(SecretStore.Open(config), TimeSpan.FromSeconds(30));
+var current = await store.GetAsync("myapp/db");
+var fresh = await store.GetAsync("myapp/db", new GetOptions { Fresh = true });
+```
+
+  </TabItem>
 </Tabs>
 
 The cache never holds `previous`. This keeps rotation reads tied to the provider's earlier value rather than a possibly stale current value.

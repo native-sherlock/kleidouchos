@@ -56,6 +56,19 @@ store = kleidouchos.open({"provider": "vault", "address": "https://vault.example
 ```
 
   </TabItem>
+  <TabItem label=".NET">
+
+```csharp
+var store = SecretStore.Open(Config.Parse("""
+    {
+      "provider": "vault",
+      "address": "https://vault.example:8200",
+      "auth": { "method": "kubernetes", "role": "myapp", "tokenFile": "/var/run/secrets/vault/token" }
+    }
+    """));
+```
+
+  </TabItem>
 </Tabs>
 
 Vault stores fields. `set` requires a UTF-8 JSON object of strings. `previous` reads the earlier version when one exists. `delete` removes every version.

@@ -48,6 +48,16 @@ async for secret in watch(store, "myapp/db", interval=60.0):
 ```
 
   </TabItem>
+  <TabItem label=".NET">
+
+```csharp
+await foreach (var secret in SecretStore.Watch(store, "myapp/db", new WatchOptions { Interval = TimeSpan.FromMinutes(1) }, cancellationToken))
+{
+    if (secret is not null) Reconnect(secret.Fields());
+}
+```
+
+  </TabItem>
 </Tabs>
 
 The first value is always given. Later values are given only when bytes change, or fields change on Vault and OpenBao. `not_found` is given once and the watch continues. `unavailable` and a timed-out read are retried at the next interval. Any other error ends the watch.

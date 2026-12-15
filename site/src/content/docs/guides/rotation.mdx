@@ -42,6 +42,14 @@ previous = await store.get("myapp/db", version="previous")
 ```
 
   </TabItem>
+  <TabItem label=".NET">
+
+```csharp
+await store.SetAsync("myapp/db", nextFields); // an IReadOnlyDictionary<string, string>
+var previous = await store.GetAsync("myapp/db", new GetOptions { Version = SecretVersion.Previous });
+```
+
+  </TabItem>
 </Tabs>
 
 Vault, OpenBao, AWS Secrets Manager and `memory` keep a previous value. `file` answers `unsupported`. A secret with no earlier value is `not_found`. A cache never holds `previous`; it always reads the store.
