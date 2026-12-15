@@ -169,6 +169,7 @@ public sealed class SecretStore : IProvider
     private static Func<Config, IProvider>? Builtin(string id) => id switch
     {
         "memory" => MemoryProvider.Create,
+        "file" => FileProvider.Create,
         _ => null,
     };
 

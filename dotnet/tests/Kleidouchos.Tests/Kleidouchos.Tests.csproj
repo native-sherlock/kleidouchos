@@ -6,6 +6,8 @@
     <IsPackable>false</IsPackable>
     <!-- The tests pass the default token on purpose: the calls under test take the caller's own, which the test controls. -->
     <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+    <!-- The tests of the file provider use Unix permissions, and run on Linux. -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3" Version="4.0.4" />
